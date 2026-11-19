@@ -1,0 +1,39 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Pudly Desktop Prototype",
+  "version": "0.1.0",
+  "identifier": "io.github.shakamanaka.pudly.prototype",
+  "build": { "frontendDist": "../frontend" },
+  "app": {
+    "windows": [{
+      "label": "main",
+      "title": "Pudly Desktop Prototype",
+      "create": false,
+      "width": 1280,
+      "height": 850,
+      "minWidth": 1024,
+      "minHeight": 700
+    }],
+    "withGlobalTauri": true,
+    "security": {
+      "capabilities": ["local-prototype"],
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; base-uri 'none'; object-src 'none'; form-action 'none'; frame-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["icons/icon.png", "icons/icon.icns"],
+    "resources": {
+      "../resources/node": "node",
+      "../resources/engine.mjs": "engine.mjs",
+      "../resources/Node-LICENSE.txt": "Node-LICENSE.txt",
+      "../resources/Pudly-LICENSE.txt": "Pudly-LICENSE.txt",
+      "../resources/THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    },
+    "macOS": {
+      "minimumSystemVersion": "13.5",
+      "signingIdentity": "-"
+    }
+  }
+}

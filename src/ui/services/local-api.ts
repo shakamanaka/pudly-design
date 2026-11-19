@@ -1,4 +1,5 @@
 import type { ProviderCatalog, ProviderConnectionInput, ProviderConnectionUpdate, ProviderConnectionMetadata, ProviderConnectionView, ProviderSelection } from '../../domain/providers';
+import { desktopPrototype, requestDesktop } from './desktop-prototype';
 import type {
   ApplyResult,
   DesignDocument,
@@ -59,6 +60,15 @@ export class LocalApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  if (desktopPrototype) {
+    const { status, body } = await requestDesktop(path, init).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message :
+        typeof error === 'string' && error.length <= 256 ? error : 'The desktop design service could not be reached.';
+      throw new LocalApiError(message, 0, 'network.unavailable');
+    });
+    return readResponse<T>(status >= 200 && status < 300, status, body);
+  }
+
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
@@ -70,14 +80,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const body: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
+  return readResponse<T>(response.ok, response.status, body);
+}
+
+function readResponse<T>(ok: boolean, status: number, body: unknown): T {
+  if (!ok) {
     const error =
       typeof body === 'object' && body !== null && 'error' in body
         ? (body as { error?: { code?: string; message?: string; diagnostics?: LocalApiError['diagnostics'] } }).error
         : undefined;
     throw new LocalApiError(
-      error?.message ?? `The local design service returned HTTP ${response.status}.`,
-      response.status,
+      error?.message ?? (desktopPrototype ? `The desktop design service returned status ${status}.` : `The local design service returned HTTP ${status}.`),
+      status,
       error?.code,
       error?.diagnostics,
     );

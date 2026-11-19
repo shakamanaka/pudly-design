@@ -403,3 +403,7 @@ Full-page composition review checks supported opaque hex authored-text foregroun
 ## Product identity compatibility
 
 The product is Pudly. New public package and Vue/Figma archive labels use Pudly; provider names remain accurate. Existing `.codex-design/` persistence, CODEX_DESIGN_* environment controls, editor preference keys and native document formats remain unchanged. The brand rename must not migrate or rewrite existing projects/history.
+
+## Desktop feasibility prototype
+
+The opt-in macOS development bundle uses the existing TypeScript ProjectService and atomic operation validation through a versioned, correlated and size-bounded private stdio connection to bundled Node. It does not expose a loopback server. Its dedicated storage identity never opens the browser store and its build flag does not alter normal web usage. The registered prototype export is the existing native exporter and the host owns its destination dialog. Provider connections and inference are unavailable in this build. The production desktop transport, large histories and opaque export handles retain the requirements in the desktop OpenSpec change.

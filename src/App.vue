@@ -17,6 +17,7 @@ import ProviderConnections from './ui/components/ProviderConnections.vue';
 import ProjectExplorer from './ui/components/ProjectExplorer.vue';
 import type { ProviderSelection } from './domain/providers';
 import LayerTreeNode from './ui/components/LayerTreeNode.vue';
+import { desktopPrototype, saveDesktopArtifact } from './ui/services/desktop-prototype';
 import {
   getCommittedRevision,
   localApi,
@@ -146,7 +147,7 @@ async function initialize() {
 async function refreshRunForProject(selected: Awaited<ReturnType<typeof localApi.getProject>>['project']) {
   activeRun.value = null;
   runEvents.value = [];
-  if (!selected) return;
+  if (!selected || desktopPrototype) return;
   try {
     const latest = (await localApi.listRuns()).runs.find((run) => run.documentId === selected.document.id);
     if (disposed || project.value?.document.id !== selected.document.id || !latest) return;
@@ -347,7 +348,7 @@ async function restoreSnapshot(id: string) {
 }
 async function submitPrompt(request = prompt.value) {
   const cleanPrompt = request.trim();
-  if (!cleanPrompt || runBusy.value || runStarting.value || loading.value || (providerEnabled.value && !providerSelection.value)) return;
+  if (desktopPrototype || !cleanPrompt || runBusy.value || runStarting.value || loading.value || (providerEnabled.value && !providerSelection.value)) return;
   clearMessages();
   runStarting.value = true;
   try {
@@ -460,9 +461,19 @@ async function exportTarget(target: 'native' | 'vue' | 'figma') {
   clearMessages();
   try {
     const result = await localApi.exportDocument(target);
-    exportResult.value = result;
+    if (!desktopPrototype) exportResult.value = result;
     if (result.status === 'failed' || result.artifacts.length === 0) throw new LocalApiError(result.diagnostics.map(item => item.message).join(' ') || `${target.toUpperCase()} export failed without producing an artifact.`, 200, 'export.failed', result.diagnostics);
     for (const artifact of result.artifacts) {
+      if (desktopPrototype) {
+        const saved = await saveDesktopArtifact(artifact).catch(() => {
+          throw new LocalApiError('The desktop app could not save the export. Check the destination and try again.', 0, 'export.save_failed');
+        });
+        if (!saved) {
+          notice.value = 'Export cancelled.';
+          return;
+        }
+        continue;
+      }
       const bytes = artifact.encoding === 'base64' ? Uint8Array.from(atob(artifact.contents), (character) => character.charCodeAt(0)) : artifact.contents;
       const blob = new Blob([bytes], { type: artifact.mimeType });
       const url = URL.createObjectURL(blob);
@@ -472,7 +483,8 @@ async function exportTarget(target: 'native' | 'vue' | 'figma') {
       anchor.click();
       URL.revokeObjectURL(url);
     }
-    notice.value = target === 'figma' ? 'Figma plugin bundle downloaded. Follow its README to add your Figma plugin ID, then import and run it. Fidelity limits are included.' : result.status === 'succeeded' ? `${target.toUpperCase()} export ready.` : `${target.toUpperCase()} export finished with reported fidelity limits.`;
+    if (desktopPrototype) exportResult.value = result;
+    notice.value = desktopPrototype ? 'Native export saved.' : target === 'figma' ? 'Figma plugin bundle downloaded. Follow its README to add your Figma plugin ID, then import and run it. Fidelity limits are included.' : result.status === 'succeeded' ? `${target.toUpperCase()} export ready.` : `${target.toUpperCase()} export finished with reported fidelity limits.`;
   } catch (error) { actionError.value = friendlyError(error); }
   finally { exportBusy.value = false; }
 }
@@ -549,7 +561,7 @@ watch(() => documentModel.value?.id, (id) => {
           P
         </div>
         <div class="brand-name">
-          Pudly
+          {{ desktopPrototype ? 'Pudly desktop prototype' : 'Pudly' }}
         </div>
         <span class="brand-divider" />
         <span class="workspace-name">{{ documentModel?.name ?? 'Untitled project' }}</span>
@@ -900,11 +912,14 @@ watch(() => documentModel.value?.id, (id) => {
                 ✦
               </div>
             </div>
-            <p class="canvas-state__eyebrow">
+            <p
+              v-if="!desktopPrototype"
+              class="canvas-state__eyebrow"
+            >
               A design engine, ready for your idea
             </p>
-            <h1>Start with a prompt</h1>
-            <p>Describe an interface and Pudly will turn the request into an editable design document.</p>
+            <h1>{{ desktopPrototype ? 'Start a design' : 'Start with a prompt' }}</h1>
+            <p>{{ desktopPrototype ? 'Create a project and add frames and text to the canvas.' : 'Describe an interface and Pudly will turn the request into an editable design document.' }}</p>
             <button
               type="button"
               class="primary-button"
@@ -940,7 +955,7 @@ watch(() => documentModel.value?.id, (id) => {
                   ✦
                 </div>
                 <p>No design elements on this page</p>
-                <span>Add a frame or describe what you want below.</span>
+                <span>{{ desktopPrototype ? 'Use the canvas toolbar to add a frame or text.' : 'Add a frame or describe what you want below.' }}</span>
               </div>
               <CanvasNode
                 v-for="id in rootNodeIds"
@@ -976,9 +991,12 @@ watch(() => documentModel.value?.id, (id) => {
 
     <section
       class="prompt-dock"
-      aria-label="Design prompt"
+      :aria-label="desktopPrototype ? 'Project history' : 'Design prompt'"
     >
-      <details class="provider-menu">
+      <details
+        v-if="!desktopPrototype"
+        class="provider-menu"
+      >
         <summary>Model &amp; connection · {{ providerSelection ? `${providerSelection.modelId} · ${providerSelection.effort}` : 'Choose and verify' }}</summary>
         <div class="provider-popover">
           <ProviderConnections
@@ -1000,6 +1018,7 @@ watch(() => documentModel.value?.id, (id) => {
         >v{{ documentModel.revision }}</span>
       </div>
       <form
+        v-if="!desktopPrototype"
         class="prompt-form"
         @submit.prevent="submitPrompt()"
       >
@@ -1038,7 +1057,7 @@ watch(() => documentModel.value?.id, (id) => {
           :class="`state-${activeRun.state.toLowerCase()}`"
         ><span class="run-dot" />{{ runPhaseLabel }}<span v-if="currentRunRevision !== undefined"> · revision {{ currentRunRevision }}</span></span>
         <span
-          v-else
+          v-else-if="!desktopPrototype"
           class="prompt-hint"
         >Enter to send <kbd>⌘</kbd><kbd>↵</kbd></span>
         <div class="history-controls">

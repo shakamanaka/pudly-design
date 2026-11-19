@@ -1,0 +1,6 @@
+{
+  "identifier": "local-prototype",
+  "description": "Local Pudly prototype window operations",
+  "windows": ["main"],
+  "permissions": ["allow-prototype-request", "allow-prototype-save"]
+}

@@ -8,6 +8,9 @@ export default tseslint.config(
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
+      'desktop/frontend/**',
+      'desktop/resources/**',
+      'desktop/src-tauri/target/**',
       '**/coverage/**',
       '**/playwright-report/**',
       '**/test-results/**',
