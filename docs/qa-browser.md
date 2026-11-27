@@ -1,6 +1,6 @@
 # Browser QA
 
-Run the end-to-end suite with `npm run test:e2e`. Playwright starts the Vite UI and the actual local HTTP application service on ports 5173 and 5174. The service's working directory is a newly created temporary folder, so its `.codex-design/projects` store is separate from the normal user project data and is removed after the run.
+Run the end-to-end suite with `npm run test:e2e`. Playwright starts the Vite UI and the actual local HTTP application service on ports 5173 and the e2e port (`PUDLY_E2E_PORT`, default 5175, so a running instance on 5174 is never touched). The service's working directory is a newly created temporary folder, so its `.codex-design/projects` store is separate from the normal user project data and is removed after the run.
 
 The suite covers creating a blank project, keyboard selection of a semantic canvas node, inspector edits committed through the operation API, undo/redo, named snapshot restore, and reopening from durable service state. It also checks accessible names and keyboard focus for core canvas and prompt controls.
 

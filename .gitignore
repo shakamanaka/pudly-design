@@ -17,3 +17,6 @@ test-results/
 .npmrc
 *.pem
 *.key
+
+# Agent worktrees
+.claude/worktrees/

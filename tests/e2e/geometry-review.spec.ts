@@ -1,9 +1,10 @@
+import { origin } from './origin';
 import { expect, test, type Page } from '@playwright/test';
 import { createNodeBase } from '../../src/domain/defaults';
 import type { DesignDocumentFragment, Layout, PersistedProjectEnvelope, ResponsiveRule } from '../../src/domain/types';
 import type { AgentRunRecord } from '../../src/ui/services/local-api';
 
-const origin = 'http://127.0.0.1:5174';
+
 const px = (value: number) => ({ kind: 'literal' as const, value, unit: 'px' as const });
 const fixed = (value: number) => ({ kind: 'fixed' as const, value: px(value) });
 

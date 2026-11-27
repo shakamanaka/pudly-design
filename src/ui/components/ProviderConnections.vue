@@ -46,8 +46,9 @@ const verifying = ref(false);
 const error = ref('');
 const notice = ref('');
 const selectedConnectionId = ref('');
-const selectedProvider = ref<ProviderId>('codex');
-const selectedAuthSource = ref<ProviderAuthSource>('chatgpt');
+const providerList = Object.keys(PROVIDER_AUTH_SOURCES) as ProviderId[];
+const selectedProvider = ref<ProviderId>(providerList[0]!);
+const selectedAuthSource = ref<ProviderAuthSource>(PROVIDER_AUTH_SOURCES[providerList[0]!][0]!);
 const label = ref('');
 const credential = ref('');
 const modelId = ref('');
@@ -104,6 +105,16 @@ function updateSelection(): void {
   emit('selection', { connectionId: selectedConnection.value.id, modelId: modelId.value, effort: effort.value });
 }
 
+function mostRecentlyVerified(list: readonly ProviderConnectionView[]): ProviderConnectionView | undefined {
+  let best: ProviderConnectionView | undefined;
+  let bestTime = Number.NEGATIVE_INFINITY;
+  for (const connection of list) {
+    const time = connection.verifiedAt ? Date.parse(connection.verifiedAt) : Number.NaN;
+    if (!Number.isNaN(time) && time > bestTime) { best = connection; bestTime = time; }
+  }
+  return best;
+}
+
 async function reloadConnections(preferId?: string): Promise<void> {
   const previousConnectionId = selectedConnectionId.value;
   const previousModelId = modelId.value;
@@ -115,7 +126,7 @@ async function reloadConnections(preferId?: string): Promise<void> {
     ? preferId
     : selectedConnectionId.value && connections.value.some(connection => connection.id === selectedConnectionId.value)
       ? selectedConnectionId.value
-      : connections.value.find(connection => connection.providerId === 'codex' && connection.authSource === 'chatgpt')?.id
+      : mostRecentlyVerified(connections.value)?.id
         ?? connections.value[0]?.id
         ?? '';
   selectedConnectionId.value = preferred;
@@ -363,7 +374,7 @@ onMounted(initialize);
             value=""
           >──────────</option>
           <option
-            v-for="provider in (['codex', 'claude', 'minimax'] as ProviderId[])"
+            v-for="provider in providerList"
             :key="provider"
             :value="provider"
           >Add {{ providerLabels[provider] }} connection…</option>

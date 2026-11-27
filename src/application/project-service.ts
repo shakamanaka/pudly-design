@@ -304,7 +304,7 @@ export class ProjectService implements ProjectLibrary {
       if (managed.abort.signal.aborted) break;
     }
     if (managed.abort.signal.aborted) { if (!terminal.has(managed.record.state)) await this.state(managed, 'CANCELLED'); return; }
-    if (!response || typeof response !== 'object' || !('operations' in response)) throw new ApplicationError('agent.response', 'Codex did not return structured design operations.');
+    if (!response || typeof response !== 'object' || !('operations' in response)) throw new ApplicationError('agent.response', 'The model did not return structured design operations.');
     await this.state(managed, 'VALIDATING_OPERATIONS');
     if (terminal.has(managed.record.state)) return;
     const parsed = parseBatch({ id: randomUUID(), documentId: request.documentId, expectedRevision: request.baseRevision, source: 'agent', runId: request.runId, capabilitySet: request.operationCapabilities, operations: response.operations });
@@ -317,7 +317,7 @@ export class ProjectService implements ProjectLibrary {
         throw new ApplicationError(issue.code, issue.message);
       }
     }
-    if (batch.operations.length === 0) throw new ApplicationError('agent.empty', 'Codex returned no edits. Retry with a more specific request.');
+    if (batch.operations.length === 0) throw new ApplicationError('agent.empty', 'The model returned no edits. Retry with a more specific request.');
 
       const current = this.requireProject();
       const allowed = request.selectedNodeIds.length ? collectSubtree(this.atRevision(request.baseRevision).document, request.selectedNodeIds) : Object.keys(request.documentFragment.nodes);

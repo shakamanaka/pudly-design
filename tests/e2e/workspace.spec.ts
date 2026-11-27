@@ -1,7 +1,8 @@
+import { origin } from './origin';
 import { expect, test } from '@playwright/test';
 
 test('selection, inspector edits, history, snapshots, and reopen use saved document state', async ({ page }) => {
-  const created = await page.request.post('/api/project/new', { headers: { origin: 'http://127.0.0.1:5174' }, data: { name: 'Browser editing QA' } });
+  const created = await page.request.post('/api/project/new', { headers: { origin }, data: { name: 'Browser editing QA' } });
   expect(created.status()).toBe(201);
   await page.goto('/');
   await expect(page.getByRole('main', { name: 'Pudly workspace' })).toBeVisible();

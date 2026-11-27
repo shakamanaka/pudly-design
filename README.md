@@ -32,6 +32,8 @@ Open <http://127.0.0.1:5173>. Add or verify a provider connection in the editor 
 
 For a local production build, run `npm run build` and then `npx tsx server/index.ts`; open <http://127.0.0.1:5174>. Projects and run records stay in local storage under the ignored `.codex-design/projects` directory. This trusted local server is not a hosted multi-user service.
 
+The server port defaults to 5174; set `PUDLY_PORT` to change it (the Vite dev proxy honors the same variable). Browser tests use `PUDLY_E2E_PORT` (default 5175) so they never collide with a running instance.
+
 Ordinary requests default to five minutes; full-page creation defaults to ten minutes. For the server's base Codex adapter, `CODEX_DESIGN_GENERATION_TIMEOUT_MS` sets a bounded timeout from `30000` through `600000` milliseconds. Invalid values prevent startup. A longer limit does not bypass operation validation or trigger an automatic retry.
 
 ## Current capabilities and limits

@@ -1,6 +1,6 @@
 # Local application API
 
-Implementation contract for the local trusted adapter. Source behavior is specified by the active design-engine-foundation change. This is a single-user local modular monolith, bound to 127.0.0.1:5174. Vite UI uses /api through its proxy. Production serves static assets from the same server. Cross-origin websites cannot invoke mutating endpoints: enforce expected Host and allow only local UI/server Origins, JSON Content-Type and bounded JSON body. No user-controlled executable paths or filesystem paths are accepted.
+Implementation contract for the local trusted adapter. Source behavior is specified by the active design-engine-foundation change. This is a single-user local modular monolith, bound to 127.0.0.1:5174 by default (override with `PUDLY_PORT`; the Host/Origin allow list follows the configured port). Vite UI uses /api through its proxy. Production serves static assets from the same server. Cross-origin websites cannot invoke mutating endpoints: enforce expected Host and allow only local UI/server Origins, JSON Content-Type and bounded JSON body. No user-controlled executable paths or filesystem paths are accepted.
 
 ## Endpoint contract
 

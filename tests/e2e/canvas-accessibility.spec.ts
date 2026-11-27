@@ -1,8 +1,9 @@
+import { origin } from './origin';
 import { expect, test } from '@playwright/test';
 
 test('text canvas controls expose visible content and preserve stable keyboard selection', async ({ page }) => {
   const created = await page.request.post('/api/project/new', {
-    headers: { origin: 'http://127.0.0.1:5174' },
+    headers: { origin },
     data: { name: 'Canvas accessible names QA' },
   });
   expect(created.status()).toBe(201);

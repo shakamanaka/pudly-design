@@ -1,3 +1,4 @@
+import { origin } from './origin';
 import { expect, test } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,7 +9,7 @@ test.skip(!enabled, 'Set CODEX_DESIGN_LIVE=1 to exercise the authenticated Codex
 test.setTimeout(690_000);
 
 test('a live Codex card supports a selected AI edit and a separate inspector edit', async ({ page }, testInfo) => {
-  const created = await page.request.post('/api/project/new', { headers: { origin: 'http://127.0.0.1:5174' }, data: { name: 'Live Codex browser QA' } });
+  const created = await page.request.post('/api/project/new', { headers: { origin }, data: { name: 'Live Codex browser QA' } });
   expect(created.status()).toBe(201);
   await page.goto('/');
 
@@ -91,7 +92,7 @@ test('a live Codex card supports a selected AI edit and a separate inspector edi
   await writeFile(join(evidenceDirectory, 'final.png'), screenshot);
   await testInfo.attach('live-codex-final.png', { body: screenshot, contentType: 'image/png' });
   for (const [name, runId] of [['initial', initialRunId], ['selected-title-edit', selectedEditRunId]] as const) {
-    const response = await page.request.get(`http://127.0.0.1:5174/api/runs/${encodeURIComponent(runId)}`);
+    const response = await page.request.get(`${origin}/api/runs/${encodeURIComponent(runId)}`);
     expect(response.ok()).toBe(true);
     const runResult = await response.json() as { run: { providerSelection?: Record<string, unknown> } };
     expect(runResult.run.providerSelection).toMatchObject({
@@ -106,7 +107,7 @@ test('a live Codex card supports a selected AI edit and a separate inspector edi
     await writeFile(join(evidenceDirectory, `${name}-run.json`), body);
     await testInfo.attach(`live-codex-${name}-run.json`, { body, contentType: 'application/json' });
   }
-  const projectResponse = await page.request.get('http://127.0.0.1:5174/api/project');
+  const projectResponse = await page.request.get(`${origin}/api/project`);
   const projectBody = Buffer.from(JSON.stringify(await projectResponse.json(), null, 2));
   await writeFile(join(evidenceDirectory, 'final-project.json'), projectBody);
   await testInfo.attach('live-codex-final-project.json', { body: projectBody, contentType: 'application/json' });

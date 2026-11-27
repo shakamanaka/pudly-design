@@ -1,9 +1,10 @@
+import { origin } from './origin';
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 
 test('all three exports download actual artifacts and adapter failure stays actionable', async ({ page }) => {
-  const created = await page.request.post('/api/project/new', { headers: { origin: 'http://127.0.0.1:5174' }, data: { name: 'Export browser QA' } });
+  const created = await page.request.post('/api/project/new', { headers: { origin }, data: { name: 'Export browser QA' } });
   expect(created.status()).toBe(201);
   await page.goto('/');
   await page.getByRole('button', { name: 'Text', exact: true }).click();

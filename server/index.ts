@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { existsSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CodexCliAdapter, DEFAULT_GENERATION_TIMEOUT_MS } from "../src/adapters/codex/index";
+import { DEFAULT_GENERATION_TIMEOUT_MS } from "../src/adapters/codex/index";
 import { NativeExporter } from "../src/adapters/export/native";
 import { FigmaExporter } from "../src/adapters/export/figma";
 import { VueExporter } from '../src/adapters/export/vue';
@@ -13,9 +13,17 @@ import { BundledExporter } from '../src/adapters/export/bundle';
 import { LocalDesignPersistence } from "../src/adapters/persistence/local-files";
 import { LocalAgentRunStore } from "../src/adapters/persistence/local-run-store";
 import { ProjectService } from "../src/application/project-service";
-import { createLocalApiHandler } from "./router";
+import { createLocalApiHandler, DEFAULT_LOCAL_PORT } from "./router";
+import { ProviderSelectionRequiredAgent } from "../src/adapters/providers/selection-required-agent";
 
-export type LocalServerOptions = { dataDirectory?: string; staticDirectory?: string; providers?: ProviderConnectionService };
+export type LocalServerOptions = { dataDirectory?: string; staticDirectory?: string; providers?: ProviderConnectionService; port?: number };
+
+/** Resolve the listen port: explicit option, then PUDLY_PORT, then 5174. */
+export function resolvePort(option?: number, env: string | undefined = process.env.PUDLY_PORT): number {
+  const raw: unknown = option ?? (env === undefined || env.trim() === "" ? DEFAULT_LOCAL_PORT : /^[0-9]+$/.test(env.trim()) ? Number(env.trim()) : Number.NaN);
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 1 || raw > 65535) throw new RangeError("Pudly port must be an integer from 1 through 65535 (set PUDLY_PORT or the port option).");
+  return raw;
+}
 const MIN_GENERATION_TIMEOUT_MS = 30_000;
 const MAX_GENERATION_TIMEOUT_MS = 600_000;
 
@@ -39,20 +47,21 @@ export async function openProviderRegistry(dataDirectory: string): Promise<Provi
 }
 
 export async function startServer(options: LocalServerOptions = {}): Promise<ReturnType<typeof createServer>> {
+  const port = resolvePort(options.port);
   const root = process.cwd();
   const dataDirectory = options.dataDirectory ?? join(root, ".codex-design", "projects");
   const persistence = new LocalDesignPersistence(dataDirectory);
   const providers = options.providers ?? await openProviderRegistry(join(dataDirectory, "provider-connections"));
-  const agent = new CodexCliAdapter({ timeoutMs: generationTimeoutFromEnvironment() });
+  const agent = new ProviderSelectionRequiredAgent();
   const service = await ProjectService.open(persistence, agent, new LocalAgentRunStore(join(dataDirectory, "runs")), providers);
   service.registerExporter("native", new NativeExporter());
   service.registerExporter("figma", new FigmaExporter());
   service.registerExporter('vue', new BundledExporter(new VueExporter(), 'pudly-vue.zip'));
   const dist = options.staticDirectory ?? join(root, "dist");
-  const server = createServer(createLocalApiHandler(service, { ...(existsSync(dist) ? { staticDirectory: dist } : {}), providers }));
+  const server = createServer(createLocalApiHandler(service, { ...(existsSync(dist) ? { staticDirectory: dist } : {}), providers, port }));
   await new Promise<void>((resolveListen, reject) => {
     server.once("error", reject);
-    server.listen(5174, "127.0.0.1", () => {
+    server.listen(port, "127.0.0.1", () => {
       server.removeListener("error", reject);
       resolveListen();
     });
@@ -66,7 +75,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       process.stderr.write("Local server failed: " + error.message + "\n");
       process.exitCode = 1;
     });
-    process.stdout.write("Pudly server listening on http://127.0.0.1:5174\n");
+    const address = server.address();
+    process.stdout.write(`Pudly server listening on http://127.0.0.1:${typeof address === "object" && address ? address.port : resolvePort()}\n`);
   }).catch((error: unknown) => {
     process.stderr.write("Could not start Pudly server: " + (error instanceof Error ? error.message : "unknown error") + "\n");
     process.exitCode = 1;

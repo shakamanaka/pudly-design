@@ -1,3 +1,4 @@
+// Shared by all providers (Codex CLI, Claude Code, MiniMax); not Codex-specific.
 import type { CodingAgentRequest, OperationType } from '../../domain/types';
 import { inferDesignIntent } from '../../application/design-brief';
 

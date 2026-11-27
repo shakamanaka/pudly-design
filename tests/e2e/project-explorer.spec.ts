@@ -1,10 +1,11 @@
+import { origin } from './origin';
 import { expect, test } from '@playwright/test';
 import { createNodeBase } from '../../src/domain/defaults';
 import type { PersistedProjectEnvelope } from '../../src/domain/types';
 
 test.use({ video: 'on' });
 
-const origin = 'http://127.0.0.1:5174';
+
 
 async function createSavedDesign(page: import('@playwright/test').Page, name: string, tag: string) {
   const created = await page.request.post('/api/project/new', { headers: { origin }, data: { name } });

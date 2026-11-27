@@ -7,11 +7,15 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ProjectService } from "../src/application/project-service";
 
 const MAX_BODY_BYTES = 1_048_576;
-const ALLOWED_HOSTS = new Set(["127.0.0.1:5174", "localhost:5174"]);
-const ALLOWED_ORIGINS = new Set([
-  "http://localhost:5173", "http://127.0.0.1:5173",
-  "http://localhost:5174", "http://127.0.0.1:5174",
-]);
+export const DEFAULT_LOCAL_PORT = 5174;
+type LocalBoundary = { hosts: ReadonlySet<string>; origins: ReadonlySet<string> };
+/** Loopback-only allow lists for the configured port; the Vite dev UI (5173) may call the API through its proxy. */
+function localBoundary(port: number): LocalBoundary {
+  return {
+    hosts: new Set([`127.0.0.1:${port}`, `localhost:${port}`]),
+    origins: new Set(["http://localhost:5173", "http://127.0.0.1:5173", `http://localhost:${port}`, `http://127.0.0.1:${port}`]),
+  };
+}
 const EXTENSION_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8",
   ".ico": "image/x-icon", ".js": "text/javascript; charset=utf-8",
@@ -24,7 +28,7 @@ export type LocalApiService = Pick<ProjectService,
   "cancelRun" | "acknowledgeRender" | "undo" | "redo" | "snapshot" | "restore" | "export"
 > & Partial<Pick<ProjectService, "listProjects" | "previewProject" | "openProject" | "removeProject">>;
 
-export type RouterOptions = { staticDirectory?: string; maxBodyBytes?: number; providers?: ProviderConnectionService };
+export type RouterOptions = { staticDirectory?: string; maxBodyBytes?: number; providers?: ProviderConnectionService; port?: number };
 
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
   const body = JSON.stringify(value);
@@ -97,10 +101,10 @@ function expectedRevision(body: Record<string, unknown>): number {
   return revision as number;
 }
 
-function localBoundaryError(request: IncomingMessage, mutating: boolean): { status: number; code: string; message: string } | undefined {
+function localBoundaryError(request: IncomingMessage, mutating: boolean, boundary: LocalBoundary): { status: number; code: string; message: string } | undefined {
   const host = request.headers.host?.toLowerCase();
-  if (!host || !ALLOWED_HOSTS.has(host)) return { status: 403, code: "request.host", message: "This local endpoint accepts requests only from the configured local host." };
-  if (request.headers.origin !== undefined && !ALLOWED_ORIGINS.has(request.headers.origin)) {
+  if (!host || !boundary.hosts.has(host)) return { status: 403, code: "request.host", message: "This local endpoint accepts requests only from the configured local host." };
+  if (request.headers.origin !== undefined && !boundary.origins.has(request.headers.origin)) {
     return { status: 403, code: "request.origin", message: "This local endpoint rejects cross-origin requests." };
   }
   if (mutating && request.headers.origin === undefined) {
@@ -155,12 +159,13 @@ function applicationError(error: unknown): { status: number; body: unknown } {
 }
 
 export function createLocalApiHandler(service: LocalApiService, options: RouterOptions = {}) {
+  const boundary = localBoundary(options.port ?? DEFAULT_LOCAL_PORT);
   const bodyLimit = options.maxBodyBytes ?? MAX_BODY_BYTES;
   const staticRoot = options.staticDirectory ? resolve(options.staticDirectory) : undefined;
   return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const pathname = (() => { try { return new URL(request.url ?? "/", "http://localhost").pathname; } catch { return ""; } })();
     const mutating = ["POST", "PATCH", "DELETE", "PUT"].includes(request.method ?? "");
-    const boundaryError = localBoundaryError(request, mutating);
+    const boundaryError = localBoundaryError(request, mutating, boundary);
     if (boundaryError) { sendJson(response, boundaryError.status, errorBody(boundaryError.code, boundaryError.message)); return; }
     if (pathname.startsWith("/api/")) {
       response.setHeader("x-content-type-options", "nosniff");

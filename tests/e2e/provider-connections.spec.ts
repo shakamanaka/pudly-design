@@ -1,3 +1,4 @@
+import { origin } from './origin';
 import { expect, test } from '@playwright/test';
 
 test.use({ video: 'on' });
@@ -124,7 +125,7 @@ test('headed fixture provider flow stores a credential privately, routes the exp
   });
 
   const exportResponse = await page.request.post('/api/export', {
-    headers: { origin: 'http://127.0.0.1:5174' },
+    headers: { origin },
     data: { target: 'native' },
   });
   expect(exportResponse.ok()).toBe(true);
@@ -136,7 +137,7 @@ test('headed fixture provider flow stores a credential privately, routes the exp
 });
 
  test('headed fixture preflight, quota failure and cancellation preserve the document and selected route', async ({ page }) => {
-  const created = await page.request.post('/api/project/new', { headers: { origin: 'http://127.0.0.1:5174' }, data: { name: 'Provider failure fixture' } });
+  const created = await page.request.post('/api/project/new', { headers: { origin }, data: { name: 'Provider failure fixture' } });
   expect(created.status()).toBe(201);
   await page.goto('/');
   const menu = page.locator('.provider-menu > summary');
@@ -145,7 +146,7 @@ test('headed fixture provider flow stores a credential privately, routes the exp
   await page.getByRole('button', { name: 'Test connection', exact: true }).click();
   await expect(page.locator('.provider-panel__hint[role="status"]')).toContainText('This model and effort are verified');
   await menu.click();
-  const rejected = await page.request.post('/api/runs', { headers: { origin: 'http://127.0.0.1:5174' }, data: { prompt: 'Rejected fixture', selectedNodeIds: [], expectedRevision: 0, providerSelection: { connectionId: 'codex-local', modelId: 'unverified-model', effort: 'low' } } });
+  const rejected = await page.request.post('/api/runs', { headers: { origin }, data: { prompt: 'Rejected fixture', selectedNodeIds: [], expectedRevision: 0, providerSelection: { connectionId: 'codex-local', modelId: 'unverified-model', effort: 'low' } } });
   expect(rejected.status()).toBe(422);
   for (const [prompt, state] of [['__fixture_quota__', 'Run failed'], ['__fixture_wait__', 'Cancelled']] as const) {
     await page.getByLabel('Describe a design or edit').fill(prompt);
