@@ -53,6 +53,46 @@ describe('page composition structural checks', () => {
     expect(assessPageComposition(document, request(createDocument('Puppy shop')))).toEqual([]);
   });
 
+  it('rejects sibling page roots when both appear at the same viewport width', () => {
+    const document = compositionDocument();
+    document.nodes.root!.childIds = ['navigation', 'hero', 'catalog'];
+    const footer = document.nodes.footer!;
+    footer.layout.width = { kind: 'fill' };
+    footer.visible = false;
+    footer.responsive = [{
+      id: 'footer-on-desktop', breakpointTokenId: 'breakpoint.desktop', priority: 0,
+      overrides: { visible: true },
+    }];
+    document.pages.page_1!.rootNodeIds.push('footer');
+
+    const spanishPage = request(createDocument('Cuaderno de campo'), 'Diseña una página editorial');
+    expect(assessPageComposition(document, spanishPage).map(issue => issue.code)).toContain('quality.page-flow');
+
+    footer.responsive = [];
+    expect(assessPageComposition(document, spanishPage).map(issue => issue.code)).not.toContain('quality.page-flow');
+  });
+
+  it('detects a displaced fill vector introduced only at tablet width', () => {
+    const document = compositionDocument();
+    document.nodes.hero!.layout.mode = 'free';
+    const vector = document.nodes['hero-art']!;
+    vector.responsive = [
+      {
+        id: 'offset-tablet', breakpointTokenId: 'breakpoint.tablet', priority: 0,
+        overrides: { layout: { position: { x: 40, y: 0 }, width: { kind: 'fill' } } },
+      },
+      {
+        id: 'position-desktop', breakpointTokenId: 'breakpoint.desktop', priority: 0,
+        overrides: { layout: { position: { x: 0, y: 0 } } },
+      },
+    ];
+    const empty = createDocument('Puppy shop');
+    expect(assessPageComposition(document, request(empty)).map(issue => issue.code)).toContain('quality.vector-offset');
+    expect(assessPageComposition(document, request(document, 'Move the selected art', ['hero-art']))).toEqual([]);
+    vector.constraints.left = { kind: 'literal', value: 0, unit: 'px' };
+    expect(assessPageComposition(document, request(empty)).map(issue => issue.code)).not.toContain('quality.vector-offset');
+  });
+
   it('reports every structural gap in a tiny text-only store skeleton', () => {
     const document = createDocument('Tiny puppy shop');
     document.nodes.card = { ...createNodeBase('card', 'Card'), kind: 'frame', childIds: ['label'] };

@@ -20,6 +20,9 @@ describe('default design system', () => {
     const categories = new Set(Object.values(system.tokens).map((token) => token.category));
     expect(categories).toEqual(new Set(['color', 'typography', 'spacing', 'radius', 'shadow', 'breakpoint', 'motion', 'z-index']));
     expect(Object.keys(system.components).sort()).toEqual(['button', 'card']);
+    expect(document.tokens['typography.editorial-display']).toMatchObject({
+      category: 'typography', value: { fontFamily: 'Georgia, Times New Roman, serif' },
+    });
     expect(system.catalog).toEqual(DEFAULT_COMPONENT_CATALOG);
     expect(system.catalog['button']!.usageRules.length).toBeGreaterThan(0);
     expect(validateDocument(document)).toMatchObject({ ok: true });

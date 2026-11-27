@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { operationReference } from '../../src/adapters/codex/operation-reference';
+import { parseAgentResponse } from '../../src/adapters/codex/protocol';
 import type { CodingAgentRequest } from '../../src/domain/types.js';
 import { buildDesignBrief, designGenerationTimeout, inferDesignIntent } from '../../src/application/design-brief.js';
 
@@ -77,4 +79,38 @@ describe('design brief', () => {
     expect(buildDesignBrief(request('Create a complex multi-page marketplace with detailed product systems and extensive content for several audience groups across many unique sections')))
       .not.toContain('aim for roughly 25–45 authored semantic nodes');
   });
+});
+
+describe('Spanish design intent', () => {
+  it('sends a Spanish blank-page request through the full-page path', () => {
+    const input = request('Diseña una página editorial inspirada en Massively');
+    expect(inferDesignIntent(input)).toBe('page');
+    expect(designGenerationTimeout(input)).toBe(600_000);
+    const brief = buildDesignBrief(input);
+    expect(brief).toContain('full-page creation request');
+    expect(brief).toContain('Maintain equal outer gutters');
+    expect(brief).toContain('Diseña una página editorial');
+  });
+
+  it('keeps Spanish component requests, review prompts and selected edits scoped', () => {
+    expect(inferDesignIntent(request('Por favor diseña un botón de contacto'))).toBe('component');
+    expect(inferDesignIntent(request('Crea una página editorial con solo un botón de contacto'))).toBe('page');
+    expect(inferDesignIntent(request('Revisa si conviene crear una página'))).toBe('edit');
+    expect(inferDesignIntent(request('Diseña una página', { selectedNodeIds: ['article'] }))).toBe('edit');
+    expect(inferDesignIntent(request('Diseña una página', {
+      documentFragment: { ...request('').documentFragment, page: { id: 'page', name: 'Page', rootNodeIds: ['article'] } },
+    }))).toBe('edit');
+  });
+});
+
+it('demonstrates valid page wire operations with inset copy and a sized vector', () => {
+  const input = request('Diseña una página editorial');
+  const line = operationReference(input).split('\n')[1]!;
+  const parsed = parseAgentResponse({ operations: JSON.parse(line), summary: 'Page examples' }, ['node.create', 'property.set', 'layout.set', 'style.set']);
+  expect(parsed.operations.slice(0, 4)).toMatchObject([
+    { type: 'node.create', node: { layout: { align: 'center', width: { kind: 'fill' } } } },
+    { type: 'node.create', parentId: 'NEW_UNIQUE_FRAME_ID', node: { layout: { width: { max: { value: 1120 } }, padding: { left: { value: 24 }, right: { value: 24 } } } } },
+    { type: 'node.create', parentId: 'NEW_CONTENT_LANE_ID', node: { kind: 'text' } },
+    { type: 'node.create', parentId: 'NEW_CONTENT_LANE_ID', node: { layout: { width: { kind: 'fixed' }, height: { kind: 'fixed' } } } },
+  ]);
 });

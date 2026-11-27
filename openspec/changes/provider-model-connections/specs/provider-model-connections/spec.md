@@ -167,3 +167,13 @@ Malformed or unreadable provider connection metadata SHALL NOT prevent access to
 #### Scenario: Corrupt connection store on reopen
 - **WHEN** the provider connection store is malformed while the saved design remains valid
 - **THEN** the editor can reopen the saved design, connection operations and generation report recovery failure, no run is launched, and the original connection files remain preserved
+
+### Requirement: Aligned provider controls
+The provider panel SHALL display aligned, visible select and disclosure indicators while preserving native keyboard, focus and selection behavior.
+#### Scenario: Provider panel controls
+- **WHEN** the provider, model, effort or credential source controls render in the provider panel
+- **THEN** indicators sit inside the control with room for values, and select, refresh and disclosure controls remain operable with the keyboard
+
+#### Scenario: Narrow provider popover
+- **WHEN** the connection panel is opened at 375 px
+- **THEN** its controls remain within the visible viewport, with internal vertical scrolling when necessary

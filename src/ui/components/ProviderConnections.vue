@@ -315,12 +315,7 @@ onMounted(initialize);
     aria-label="AI connection"
   >
     <div class="provider-panel__heading">
-      <div>
-        <p class="provider-panel__eyebrow">
-          Generation
-        </p>
-        <h2>AI connection</h2>
-      </div>
+      <h2>AI connection</h2>
       <span
         v-if="loading"
         class="provider-panel__loading"
@@ -351,27 +346,29 @@ onMounted(initialize);
 
     <label class="provider-panel__field">
       <span>Provider</span>
-      <select
-        :value="selectedConnection ? selectedConnection.id : selectedProvider"
-        aria-label="Provider connection"
-        :disabled="props.disabled || loading"
-        @change="(event) => { const value = (event.target as HTMLSelectElement).value; if (connections.some(item => item.id === value)) chooseConnection(value); else { selectedConnectionId = ''; changeProvider(value); } }"
-      >
-        <option
-          v-for="connection in connections"
-          :key="connection.id"
-          :value="connection.id"
-        >{{ providerLabels[connection.providerId] }} · {{ connection.label }}</option>
-        <option
-          disabled
-          value=""
-        >──────────</option>
-        <option
-          v-for="provider in (['codex', 'claude', 'minimax'] as ProviderId[])"
-          :key="provider"
-          :value="provider"
-        >Add {{ providerLabels[provider] }} connection…</option>
-      </select>
+      <span class="provider-panel__select">
+        <select
+          :value="selectedConnection ? selectedConnection.id : selectedProvider"
+          aria-label="Provider connection"
+          :disabled="props.disabled || loading"
+          @change="(event) => { const value = (event.target as HTMLSelectElement).value; if (connections.some(item => item.id === value)) chooseConnection(value); else { selectedConnectionId = ''; changeProvider(value); } }"
+        >
+          <option
+            v-for="connection in connections"
+            :key="connection.id"
+            :value="connection.id"
+          >{{ providerLabels[connection.providerId] }} · {{ connection.label }}</option>
+          <option
+            disabled
+            value=""
+          >──────────</option>
+          <option
+            v-for="provider in (['codex', 'claude', 'minimax'] as ProviderId[])"
+            :key="provider"
+            :value="provider"
+          >Add {{ providerLabels[provider] }} connection…</option>
+        </select>
+      </span>
     </label>
 
     <template v-if="selectedConnection">
@@ -395,33 +392,38 @@ onMounted(initialize);
       >
         Quota unavailable. No other provider will be selected automatically.
       </p>
-      <label class="provider-panel__field">
-        <span>Model</span>
-        <select
-          :value="models.some(model => model.id === modelId) ? modelId : '__custom__'"
-          aria-label="Model picker"
-          :disabled="props.disabled"
-          @change="chooseModel(($event.target as HTMLSelectElement).value)"
+      <div class="provider-panel__model-row">
+        <label class="provider-panel__field">
+          <span>Model</span>
+          <span class="provider-panel__select">
+            <select
+              :value="models.some(model => model.id === modelId) ? modelId : '__custom__'"
+              aria-label="Model picker"
+              :disabled="props.disabled"
+              @change="chooseModel(($event.target as HTMLSelectElement).value)"
+            >
+              <option
+                v-for="model in models"
+                :key="model.id"
+                :value="model.id"
+              >
+                {{ model.label }}{{ model.hidden ? ' (hidden)' : '' }}
+              </option>
+              <option value="__custom__">
+                Enter a custom model ID…
+              </option>
+            </select>
+          </span>
+        </label>
+        <button
+          class="provider-panel__refresh"
+          type="button"
+          :disabled="props.disabled || loading || saving || verifying"
+          @click="refreshModels"
         >
-          <option
-            v-for="model in models"
-            :key="model.id"
-            :value="model.id"
-          >
-            {{ model.label }}{{ model.hidden ? ' (hidden)' : '' }}
-          </option>
-          <option value="__custom__">
-            Enter a custom model ID…
-          </option>
-        </select>
-      </label>
-      <button
-        type="button"
-        :disabled="props.disabled || loading || saving || verifying"
-        @click="refreshModels"
-      >
-        Refresh models
-      </button>
+          Refresh models
+        </button>
+      </div>
       <p
         v-if="selectedConnection.capabilities.catalogStatus !== 'known'"
         class="provider-panel__hint"
@@ -445,17 +447,19 @@ onMounted(initialize);
       </details>
       <label class="provider-panel__field">
         <span>Effort</span>
-        <select
-          v-model="effort"
-          aria-label="Model effort"
-          :disabled="props.disabled"
-        >
-          <option
-            v-for="value in allowedEfforts"
-            :key="value"
-            :value="value"
-          >{{ effortLabels[value] }}</option>
-        </select>
+        <span class="provider-panel__select">
+          <select
+            v-model="effort"
+            aria-label="Model effort"
+            :disabled="props.disabled"
+          >
+            <option
+              v-for="value in allowedEfforts"
+              :key="value"
+              :value="value"
+            >{{ effortLabels[value] }}</option>
+          </select>
+        </span>
       </label>
       <p
         class="provider-panel__hint"
@@ -520,17 +524,19 @@ onMounted(initialize);
     <template v-else>
       <label class="provider-panel__field">
         <span>Authentication source</span>
-        <select
-          v-model="selectedAuthSource"
-          aria-label="Authentication source"
-          :disabled="props.disabled || saving"
-        >
-          <option
-            v-for="source in providerSources"
-            :key="source"
-            :value="source"
-          >{{ authLabels[source] }}</option>
-        </select>
+        <span class="provider-panel__select">
+          <select
+            v-model="selectedAuthSource"
+            aria-label="Authentication source"
+            :disabled="props.disabled || saving"
+          >
+            <option
+              v-for="source in providerSources"
+              :key="source"
+              :value="source"
+            >{{ authLabels[source] }}</option>
+          </select>
+        </span>
       </label>
       <label class="provider-panel__field">
         <span>Connection name</span>
@@ -577,22 +583,84 @@ onMounted(initialize);
 </template>
 
 <style scoped>
-.provider-panel { min-width: 0; padding: 14px 13px 16px; border-bottom: 1px solid #30323b; background: #1b1d24; color: #e1e3e9; }
-.provider-panel__heading { display: flex; align-items: start; justify-content: space-between; margin-bottom: 13px; }
-.provider-panel__eyebrow { margin: 0 0 4px; color: #a8a6ff; font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
-.provider-panel h2 { margin: 0; font-size: 13px; font-weight: 600; }
-.provider-panel__loading, .provider-panel__connection-row, .provider-panel__status { color: #9296a3; font-size: 10px; }
-.provider-panel__field { display: grid; gap: 5px; margin: 0 0 10px; color: #aeb2bd; font-size: 10px; }
-.provider-panel input, .provider-panel select { width: 100%; min-width: 0; border: 1px solid #383b45; border-radius: 5px; padding: 7px 8px; color: #e8e9ed; background: #23252d; font: inherit; font-size: 11px; }
-.provider-panel input:focus, .provider-panel select:focus { outline: 2px solid rgb(131 131 255 / 40%); border-color: #8383ff; }
+.provider-panel { min-width: 0; padding: 14px 13px 16px; color: #e1e3e9; }
+.provider-panel__heading { display: flex; align-items: center; justify-content: space-between; margin-block-end: 16px; }
+.provider-panel h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.provider-panel__loading, .provider-panel__connection-row, .provider-panel__status { color: #a1a5b2; font-size: 11px; }
+.provider-panel__field { display: grid; min-width: 0; gap: 6px; margin: 0 0 12px; color: #b8bcc7; font-size: 11px; }
+.provider-panel input,
+.provider-panel select,
+.provider-panel__refresh,
+.provider-panel__actions button {
+  min-height: 36px;
+  min-width: 0;
+  border: 1px solid #41444f;
+  border-radius: 6px;
+  padding: 7px 10px;
+  background: #262832;
+  color: #e8e9ed;
+  font: inherit;
+  font-size: 12px;
+}
+.provider-panel input, .provider-panel select { width: 100%; }
+.provider-panel select { appearance: none; padding-inline-end: 32px; text-overflow: ellipsis; }
+.provider-panel input:focus-visible,
+.provider-panel select:focus-visible,
+.provider-panel button:focus-visible,
+.provider-panel summary:focus-visible { outline: 2px solid #a8a6ff; outline-offset: 2px; }
 .provider-panel input:disabled, .provider-panel select:disabled, .provider-panel button:disabled { opacity: .55; cursor: not-allowed; }
-.provider-panel__connection-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 11px; }
-.provider-panel__status { padding: 3px 6px; border: 1px solid #41434c; border-radius: 99px; }
-.status-verified { color: #93d6ad; border-color: #315940; }.status-failed { color: #efaaaa; border-color: #684047; }
-.provider-panel__hint { margin: 0 0 10px; color: #858a97; font-size: 9px; line-height: 1.5; }.provider-panel__hint.is-ready { color: #93d6ad; }
+.provider-panel__select { position: relative; display: block; min-width: 0; }
+.provider-panel__select::after,
+.provider-panel__manage summary::after {
+  box-sizing: border-box;
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  content: '';
+  pointer-events: none;
+}
+.provider-panel__select::after {
+  position: absolute;
+  inset-block-start: calc(50% - 5px);
+  inset-inline-end: 13px;
+  transform: rotate(45deg);
+}
+.provider-panel__select:has(select:disabled)::after { opacity: .55; }
+.provider-panel__model-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-block-end: 12px; }
+.provider-panel__model-row .provider-panel__field { flex: 1 1 144px; margin: 0; }
+.provider-panel__refresh { cursor: pointer; }
+.provider-panel__refresh:hover:not(:disabled) { background: #313440; }
+.provider-panel__connection-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 14px; }
+.provider-panel__status { padding: 3px 7px; border: 1px solid #41434c; border-radius: 99px; }
+.status-verified { color: #93d6ad; border-color: #315940; }
+.status-failed { color: #efaaaa; border-color: #684047; }
+.provider-panel__hint { margin: 0 0 12px; color: #a1a5b2; font-size: 11px; line-height: 1.5; }
+.provider-panel__hint.is-ready { color: #93d6ad; }
 .provider-panel__actions { display: flex; gap: 6px; margin: 8px 0 0; }
-.provider-panel__actions button { flex: 1; min-width: 0; border: 1px solid #4c4d66; border-radius: 5px; padding: 6px 7px; color: #dedcff; background: #303047; font: inherit; font-size: 10px; cursor: pointer; }
-.provider-panel__actions button:hover:not(:disabled) { background: #3a3a59; }.provider-panel__actions button.is-danger { color: #e3a6a6; border-color: #5e3d43; background: #34272c; }
-.provider-panel__manage { margin-top: 12px; padding-top: 10px; border-top: 1px solid #30323b; color: #aeb2bd; font-size: 10px; }.provider-panel__manage summary { cursor: pointer; color: #c7c8d2; }
-.provider-panel__message { margin: 0 0 10px; color: #9fcdad; font-size: 10px; line-height: 1.4; }.provider-panel__message.is-error { color: #f0aaaa; }
+.provider-panel__actions button { flex: 1; border-color: #514f77; background: #363552; color: #e3e0ff; cursor: pointer; }
+.provider-panel__actions button:hover:not(:disabled) { background: #423f66; }
+.provider-panel__actions button.is-danger { color: #e3a6a6; border-color: #5e3d43; background: #34272c; }
+.provider-panel__manage { margin-block: 12px; border-block-start: 1px solid #363844; color: #b8bcc7; font-size: 11px; }
+.provider-panel__manage:last-child { margin-block-end: 0; }
+.provider-panel__manage summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  padding-inline: 10px 13px;
+  border-radius: 6px;
+  color: #cdd0dc;
+  cursor: pointer;
+  list-style: none;
+}
+.provider-panel__manage summary::-webkit-details-marker { display: none; }
+.provider-panel__manage summary:hover { background: #282a34; }
+.provider-panel__manage summary::after { transform: rotate(-45deg); }
+.provider-panel__manage[open] summary { margin-block-end: 8px; }
+.provider-panel__manage[open] summary::after { transform: translateY(-2px) rotate(45deg); }
+.provider-panel__message { margin: 0 0 12px; color: #9fcdad; font-size: 11px; line-height: 1.45; }
+.provider-panel__message.is-error { color: #f0aaaa; }
 </style>

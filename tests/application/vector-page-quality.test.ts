@@ -46,7 +46,7 @@ describe('page vector bounds quality check', () => {
     const issues = vectorBoundsIssues(makePage(vector));
     expect(issues).toHaveLength(1);
     expect(issues[0]).toMatchObject({ code: 'quality.vector-bounds', severity: 'error' });
-    expect(issues[0]?.message).toContain('375px and 1440px');
+    expect(issues[0]?.message).toContain('375px, 768px and 1440px');
   });
 
   it('accepts vectors whose axes are explicitly bounded with fixed or fill sizing', () => {
@@ -57,7 +57,7 @@ describe('page vector bounds quality check', () => {
     expect(vectorBoundsIssues(makePage(vector))).toEqual([]);
   });
 
-  it('checks responsive sizing at both 375px and 1440px', () => {
+  it('checks responsive sizing at both 375px, 768px and 1440px', () => {
     const vector = vectorNode();
     vector.layout.width = { kind: 'fixed', value: { kind: 'literal', value: 240, unit: 'px' } };
     vector.layout.height = { kind: 'fixed', value: { kind: 'literal', value: 180, unit: 'px' } };

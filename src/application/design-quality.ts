@@ -122,7 +122,11 @@ export function assessPageComposition(document: DesignDocument, request: CodingA
   const nodes = [...seen].map(id => document.nodes[id]!);
   const issues: Diagnostic[] = [];
   const error = (code: string, message: string) => issues.push({ code, message, severity: 'error' });
-  const roots = page.rootNodeIds.map(id => document.nodes[id]).filter(node => node?.visible);
+  const pageRoots = page.rootNodeIds.flatMap(id => document.nodes[id] ? [document.nodes[id]] : []);
+  const roots = pageRoots.filter(node => node.visible);
+  if ([375, 768, 1440].some(width => pageRoots.filter(node => resolveResponsiveLayout(document, node, width).visible).length > 1)) {
+    error('quality.page-flow', 'Place all page sections inside one full-width vertical root frame. Multiple visible page roots render next to each other on the canvas.');
+  }
   if (!roots.some(node => node && (node.layout.width.kind === 'fill' || (node.layout.width.kind === 'fixed' && node.layout.width.value.kind === 'literal' && node.layout.width.value.value >= 1280)))) error('quality.page-width', 'Use a full-width page root (fill, or the 1440px desktop width) instead of a small card surrounded by empty canvas.');
   if (nodes.filter(node => node.kind === 'frame' || node.kind === 'group').length < 4) error('quality.structure', 'Compose distinct page sections with a clear navigation/hero/content/footer hierarchy rather than a sparse skeleton.');
   const texts = nodes.filter(node => node.kind === 'text' && node.text.trim());
@@ -175,36 +179,31 @@ export function assessPageComposition(document: DesignDocument, request: CodingA
     'quality.text-contrast',
     'Give authored text at least 4.5:1 contrast, or 3:1 for large text (24px regular or 18.66px bold). Use a readable foreground and an opaque text or parent fill; light action text needs a visibly dark filled surface.',
   );
-  const vectorVisibility = new Map<string, Set<number>>();
-  for (const viewportWidth of [375, 1440]) {
-    const viewportSeen = new Set<string>();
-    const visitVisible = (id: string): void => {
-      if (viewportSeen.has(id)) return;
-      const node = document.nodes[id];
-      if (!node) return;
-      const resolved = resolveResponsiveLayout(document, node, viewportWidth);
-      if (!resolved.visible) return;
-      viewportSeen.add(id);
-      if (node.kind === 'vector') {
-        const widths = vectorVisibility.get(id) ?? new Set<number>();
-        widths.add(viewportWidth);
-        vectorVisibility.set(id, widths);
-      }
-      node.childIds.forEach(visitVisible);
-      if (node.kind === 'component-instance') Object.values(node.slotChildren).flat().forEach(visitVisible);
-    };
-    page.rootNodeIds.forEach(visitVisible);
-  }
-  const unboundedVector = [...vectorVisibility].some(([id, widths]) => {
-    const vector = document.nodes[id];
-    return vector?.kind === 'vector' && [...widths].some((viewportWidth) => {
-      const layout = resolveResponsiveLayout(document, vector, viewportWidth).layout;
-      return layout.width.kind === 'hug' || layout.height.kind === 'hug';
+  let unboundedVector = false;
+  let displacedFillVector = false;
+  for (const viewportWidth of [375, 768, 1440]) {
+    walkVisiblePage(document, page, viewportWidth, (node, [parent]) => {
+      if (node.kind !== 'vector') return;
+      const { layout } = resolveResponsiveLayout(document, node, viewportWidth);
+      unboundedVector ||= layout.width.kind === 'hug' || layout.height.kind === 'hug';
+      if (!parent || !layout.position || resolveResponsiveLayout(document, parent, viewportWidth).layout.mode !== 'free') return;
+      const { left, right, top, bottom, centerX, centerY } = node.constraints;
+      displacedFillVector ||= (
+        layout.position.x > 0 && layout.width.kind === 'fill' && layout.width.max === undefined
+        && left === undefined && right === undefined && !centerX
+      ) || (
+        layout.position.y > 0 && layout.height.kind === 'fill' && layout.height.max === undefined
+        && top === undefined && bottom === undefined && !centerY
+      );
     });
-  });
+  }
+  if (displacedFillVector) error(
+    'quality.vector-offset',
+    'A displaced fill vector extends beyond its free-layout frame. Use zero local offsets on fill axes and place shapes within the shared viewBox, or give shifted layers explicit bounds that fit inside the frame.',
+  );
   if (unboundedVector) error(
     'quality.vector-bounds',
-    'Give every visible native vector fixed or fill width and height at both 375px and 1440px; hug can inherit browser SVG intrinsic dimensions and overflow its panel. For one layered illustration, place paths with a shared viewBox inside a bounded free-layout parent, give each path the same explicit local bounds and position, and order layers background/accent first, silhouette next, and details last.',
+    'Give every visible native vector fixed or fill width and height at 375px, 768px and 1440px; hug can inherit browser SVG intrinsic dimensions and overflow its panel. For one layered illustration, place paths with a shared viewBox inside a bounded free-layout parent, give each path the same explicit local bounds and position, and order layers background/accent first, silhouette next, and details last.',
   );
   return issues;
 }

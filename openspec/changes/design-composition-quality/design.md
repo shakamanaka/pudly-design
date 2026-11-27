@@ -16,3 +16,11 @@ Real Luna/medium generated41nodes/3vectors with valid grammar and no horizontal 
 Live weaker-model review also exposed a renderer defect: valid radius tokens were resolved as spacing and painted square corners, while Vue export already resolved radius correctly. Correct canvas category resolution and independently measure computed CSS against semantic token value.
 
 A second same-Luna run fixed illustration layers but exposed white-on-cream hero action and a long three-hug-child CTA overflowing at768px. Extend objective review to known opaque authored-text contrast (nearest opaque ancestor fill/defaultwhite artboard, token/literal supportedhex,4.5normal/3large; skipunknownalpha) and image-led768pxlonghug rows. Shared brief explicitly asks for readable action backgrounds, store catalog details and tablet conservative rows. Do not modify renderer flex-shrink semantics or infer/apply aesthetic changes.
+
+## Spanish editorial workflows
+
+Normalize accents for intent matching while preserving the original user prompt. Recognize Spanish page and component intent and keep authorized selection and existing-document boundaries. Reference-led guidance asks for a dominant composition, centered bounded lanes and responsive rhythm. New documents carry an optional system-serif editorial typography token through the existing typography resolver.
+
+## Browser geometry review
+
+Use the web editor's CanvasNode projection at 375, 768 and 1440 CSS px before acknowledging a committed full-page run. Use the request's captured intent, page and committed document revision. An inert, unscaled artboard measures text line boxes, non-whitespace range bounds and horizontal overflow. The browser reports the first finding with its width and available layer name through the existing render acknowledgement. Work and wait limits make incomplete measurements failures. Keep the committed design and history available so the user can inspect and fix the issue. The earlier semantic composition gate still controls repair before commit.

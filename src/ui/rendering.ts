@@ -154,8 +154,8 @@ export function nodeStyle(
     textAlign: textStyle?.align,
     boxShadow: shadow?.category === 'shadow' ? `${shadow.value.xPx}px ${shadow.value.yPx}px ${shadow.value.blurPx}px ${shadow.value.spreadPx}px ${resolveColor(document, shadow.value.color, 'transparent')}` : undefined,
     alignSelf: layout.mode === 'free' ? 'auto' : (
-      (layout.width.kind === 'fill' && parentLayout?.mode === 'vertical')
-      || (layout.height.kind === 'fill' && parentLayout?.mode === 'horizontal')
+      (layout.width.kind === 'fill' && width.max === undefined && parentLayout?.mode === 'vertical')
+      || (layout.height.kind === 'fill' && height.max === undefined && parentLayout?.mode === 'horizontal')
     ) ? 'stretch' : undefined,
     flexGrow: horizontalFill || verticalFill ? 1 : undefined,
     flexShrink: horizontalFill || verticalFill ? 1 : 0,

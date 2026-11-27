@@ -4,21 +4,22 @@ export type DesignIntent = 'page' | 'component' | 'edit';
 export const DEFAULT_DESIGN_TIMEOUT_MS = 300_000;
 export const FULL_PAGE_DESIGN_TIMEOUT_MS = 600_000;
 
-const VERIFICATION_REQUEST = /^\s*(?:please\s+)?(?:verify|verification|check|test|review|audit|inspect|explain|summari[sz]e|describe)\b/i;
-const CREATION_LANGUAGE = /\b(create|generate|design|build|make|draft|start|compose|produce)\b/i;
-const PAGE_LANGUAGE = /\b(page|website|site|landing|dashboard|store|shop|homepage|home page|portal|blog|screen|app|application|digital product|e-?commerce)\b/i;
+const VERIFICATION_REQUEST = /^\s*(?:(?:please|por favor)\s+)?(?:verify|verification|check|test|review|audit|inspect|explain|summari[sz]e|describe|verifica|comprueba|revisa|audita|inspecciona|explica|resume)\b/i;
+const CREATION_LANGUAGE = /\b(create|generate|design|build|make|draft|start|compose|produce|crea(?:me|r)?|genera(?:me|r)?|disena(?:me|r)?|construye|haz(?:me)?|elabora)\b/i;
+const PAGE_LANGUAGE = /\b(page|website|site|landing|dashboard|store|shop|homepage|home page|portal|blog|screen|app|application|digital product|e-?commerce|pagina|sitio|tienda|portada|pantalla|aplicacion|panel|inicio)\b/i;
 const COMPONENT_LANGUAGE = /\b(component|widget|button|card|badge|input|control|icon|logo|modal|dialog|menu item|form|search field|text label|label|text|headline|heading|paragraph|illustration|field|checkbox|radio|select|textarea|tab|switch|banner|tooltip|chip|avatar)\b/i;
 const PRIMARY_COMPONENT_REQUEST = /^\s*(?:please\s+)?(?:create|generate|design|build|make|draft)\s+(?:(?:a|an|single|standalone|reusable|compact|minimal|simple)\s+)*(?:primary\s+)?(?:component|widget|button|card|badge|input|control|icon|logo|modal|dialog|menu item|form|search field|text label|label|text|headline|heading|paragraph|illustration|field|checkbox|radio|select|textarea|tab|switch|banner|tooltip|chip|avatar)\b/i;
 const EXPLICIT_COMPONENT_ONLY = /\b(component only|only (?:a|one|the )?(?:component|button|card|badge|input|control|icon|logo|modal|dialog|menu item|form|search field|text label|label|text|headline|heading|paragraph|illustration|field|checkbox|radio|select|textarea|tab|switch|banner|tooltip|chip|avatar)|single (?:button|card|badge|input|control|icon|logo|modal|dialog|menu item|form|search field|text label|label|text|headline|heading|paragraph|illustration|field|checkbox|radio|select|textarea|tab|switch|banner|tooltip|chip|avatar) component)\b/i;
-const MINIMAL_LANGUAGE = /\b(minimal|simple|bare|basic|single|only|just|one)\b/i;
+const SPANISH_COMPONENT_REQUEST = /^\s*(?:por favor\s+)?(?:crea(?:me|r)?|genera(?:me|r)?|disena(?:me|r)?|construye|haz(?:me)?|elabora)\s+(?:(?:un|una|solo|solamente)\s+)*(?:componente|boton|tarjeta|insignia|icono|logotipo|modal|dialogo|etiqueta|ilustracion|campo|encabezado)\b/i;
+const MINIMAL_LANGUAGE = /\b(minimal|simple|bare|basic|single|only|just|one|minimo|minima|sencillo|sencilla|basico|basica|solo|solamente)\b/i;
 
 /** Classifies the requested design scope from user intent and the authorized edit context. */
-export function inferDesignIntent(request: CodingAgentRequest): DesignIntent {
+export function inferDesignIntent(request: Pick<CodingAgentRequest, 'prompt' | 'selectedNodeIds' | 'documentFragment'>): DesignIntent {
   if (request.selectedNodeIds.length > 0) return 'edit';
 
-  const prompt = request.prompt;
+  const prompt = request.prompt.normalize('NFD').replace(/\p{M}/gu, '');
   if (VERIFICATION_REQUEST.test(prompt)) return 'edit';
-  if (PRIMARY_COMPONENT_REQUEST.test(prompt)) return 'component';
+  if (PRIMARY_COMPONENT_REQUEST.test(prompt) || SPANISH_COMPONENT_REQUEST.test(prompt)) return 'component';
 
   const page = request.documentFragment.page;
   const pageIsEmpty = Object.keys(request.documentFragment.nodes).length === 0
@@ -56,14 +57,17 @@ export function buildDesignBrief(request: CodingAgentRequest): string {
 
   if (intent === 'page') {
     common.push(
-      'This is a full-page creation request on an empty page. Compose a complete, cohesive page that uses the available canvas width and has enough vertical content to read as a real product or marketing page.',
+      'This is a full-page creation request on an empty page. Compose a complete, cohesive page that uses the available canvas width and has enough vertical content to read as a real product or marketing page. Put all page sections in a single full-width vertical root frame.',
       'Infer the appropriate identity and information architecture from the request. When relevant, include a brand/header with navigation, a prominent hero with a clear value proposition and primary action, meaningful main content, trust or proof content, and a footer. Adapt, omit, or reorder these roles when the user intent calls for a different kind of page; this is a composition guide, not a fixed template.',
       'Design mobile first for a 375px canvas: keep the hero and product/catalog content vertical, make navigation compact with short labels or stacked groups, and keep page/section containers fill or stretch rather than hug their content. Never put the full navigation into one long text string or allow it to force a wide layout.',
       'Responsive rules use inclusive min-width semantics: a rule activates when canvas width is greater than or equal to its referenced breakpoint token value. Never treat a breakpoint as a max-width condition. Keep the mobile structure as the base; at the tablet token value (768px by default) and above, use a horizontal hero and catalog arrangement when space allows. At the desktop token value (1024px by default) and above, increase desktop spacing and typography. Use the actual breakpoint values supplied in context; do not invent token IDs, substitute a different threshold, or reinterpret their values.',
       ...(canCreateNodes
         ? ['For image-led hero or catalog content, create original editable illustrations using the negotiated node.create vector variant and valid semantic pathData/viewBox when useful. Do not simulate a photo pipeline or claim photographic assets.']
         : ['Make the main content visually rich using only existing catalog elements and supported native composition; do not claim to create imagery because node creation is not negotiated.']),
-      'Use repeated cards only when they serve the content structure, and vary hierarchy across the page so the hero and key actions remain prominent.',
+      'When a visual reference or art direction is supplied, translate its composition into a clear first-fold focal point, shared content edges and a deliberate contrast of type scale, density and surfaces. Keep full-bleed bands full width; inside them, horizontally center any constrained content lane by aligning it in a fill-width parent. Maintain equal outer gutters and check them at 375, 768 and 1440px. For a serif editorial direction, use the supplied typography.editorial-display token if present.',
+      'Plan an intentional silhouette before adding sections. Use a dominant visual or editorial masthead, quieter supporting regions and a distinct closing region when appropriate. Use repeated cards only when the content needs comparable units; prefer rows, rules or open typographic composition when they express the content better.',
+      'For reading lanes, start with 24px inline padding at 375px and deliberately choose equal wider gutters at desktop. Apply insets to the content frame so its full-bleed background can still reach both edges. Recheck padding in min-width overrides.',
+      'Avoid splitting the visual and its headline into two generic nested panels by default. Compose the artwork, title and supporting text as one focal area, with stable bounds and a clear layer order. Make compact labels wrap or regroup at 375px rather than crowding adjacent columns.',
       'Make every action label readable against its actual opaque background; light text needs a visibly dark filled action surface, and white on cream is too low contrast. At 768px, keep rows with long CTA or footer copy vertical until desktop, or give long text a fill width only when it fits beside its siblings.',
       'For a store or shop, include at least two distinct catalog items with a name, useful product detail, and a clear action. Generic marketing copy alone does not replace the catalog.',
       ...(request.prompt.length < 100

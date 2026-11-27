@@ -8,3 +8,9 @@
 - [x] 6. Correct ambiguous full-page vector bounds and canvas radius-token resolution exposed by real Luna, independently test/mutate the review, and record a new same-model desktop/tablet/mobile acceptance attempt; record Haiku failure honestly.
 
 - [x] 7. Correct low-contrast authored actions and long tablet hug rows exposed by same-Luna retest, clarify store content guidance, independently test/mutate, and repeat real same-model visual acceptance.
+
+- [x] 8. Correct Spanish page intent, reference-led composition guidance, multiple-root flow and centered bounded canvas layout. Verify the new real candidate and its repaired geometry, plus an independently reviewed art-directed sample.
+
+- [x] 9. Audit effective design instructions, reconcile page wire examples with the composition brief, and catch displaced fill vectors on all three viewports. Replay the UMBRAL regression.
+
+- [x] 10. Implement and verify bounded browser geometry review before full-page success, preserving committed revisions with readable diagnostics.

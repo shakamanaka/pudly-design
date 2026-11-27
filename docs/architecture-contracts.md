@@ -407,3 +407,19 @@ The product is Pudly. New public package and Vue/Figma archive labels use Pudly;
 ## Desktop feasibility prototype
 
 The opt-in macOS development bundle uses the existing TypeScript ProjectService and atomic operation validation through a versioned, correlated and size-bounded private stdio connection to bundled Node. It does not expose a loopback server. Its dedicated storage identity never opens the browser store and its build flag does not alter normal web usage. The registered prototype export is the existing native exporter and the host owns its destination dialog. Provider connections and inference are unavailable in this build. The production desktop transport, large histories and opaque export handles retain the requirements in the desktop OpenSpec change.
+
+## Reference-led page composition and connection controls
+
+Explicit Spanish page creation on an empty canvas follows the shared full-page brief, validation and default deadline. Selection, existing documents and explicit component intent retain precedence. Visual references guide composition through existing semantic operations. Browser and human visual review remain necessary for aesthetic acceptance.
+
+The connection panel retains native select and disclosure semantics with aligned indicators, visible focus and sufficient value padding.
+
+New documents include an optional system-serif display typography token. Existing saved documents retain their own token maps. The token uses the existing canvas and exporter typography resolution.
+
+Full-page candidates with multiple visible top-level nodes at mobile, tablet or desktop sizes receive one bounded repair request for a single flow root. Manually authored pages and scoped edits retain their existing document semantics.
+
+On the cross axis a fill child with a maximum size honors its parent layout alignment in Canvas as it does in Vue export. A bounded reading lane can therefore be centered without changing its semantic width.
+
+Full-page operation examples use one full-width root and an inset content lane. An unbounded fill vector with positive free-frame positioning on the same axis receives page composition repair feedback when visible at 375, 768 or 1440 px and the axis has no anchoring override. The precommit check does not measure browser text or change scoped edits.
+
+Full-page render acknowledgements in the web editor follow a bounded offscreen projection at 375, 768 and 1440 CSS px using the same canvas renderer. The client reports demonstrated geometry issues through the existing render failure acknowledgement. This occurs after commit, preserves revision and history, and does not trigger a provider call. Component and scoped edit acknowledgement remains unchanged.

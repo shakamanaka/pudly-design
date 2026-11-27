@@ -4,6 +4,21 @@ All supported adapters SHALL honor the authorized design prompt and share compos
 #### Scenario: Simple store page
 - **WHEN** a user requests a store page with a simple prompt
 - **THEN** the brief calls for coherent full-width responsive brand/navigation/hero/catalog/trust/footer composition with authored visual content
+#### Scenario: Spanish page creation
+- **WHEN** an empty page receives an explicit Spanish request to create a complete page
+- **THEN** it receives the same page brief, quality checks and deadline as an equivalent English request, while existing document and selection scope remain authoritative
+#### Scenario: Editorial reference
+- **WHEN** the user supplies an art direction for a page
+- **THEN** the brief encourages a dominant composition, aligned centered content lanes, typography contrast and deliberate responsive regrouping through supported semantic operations
+#### Scenario: Centered bounded content
+- **WHEN** a centered parent contains a fill-sized child with a maximum size on the cross axis
+- **THEN** canvas positioning honors the parent alignment so the bounded child is centered, matching Vue export layout
+#### Scenario: Full-page examples agree with the brief
+- **WHEN** the model receives a full-page creation request
+- **THEN** the operation reference demonstrates a single fill-width root, with page insets on an interior content frame rather than on the root or omitted from the reading lane, and shows explicit vector sizes
+#### Scenario: Editorial typography
+- **WHEN** a new document is created
+- **THEN** its built-in typography includes a system serif display token usable by the canvas and exporters; existing saved documents retain their token maps
 #### Scenario: Small scoped edit
 - **WHEN** a user requests a component, minimal design or selected-subtree edit
 - **THEN** page-completeness requirements do not expand its scope
@@ -20,6 +35,9 @@ Page proposals SHALL be checked for objective completeness before commit, and in
 #### Scenario: Skeleton repaired
 - **WHEN** a full-page proposal lacks page width, composed structure or requested authored visual content
 - **THEN** actionable feedback is supplied to one repair attempt before any persistence
+#### Scenario: Multiple page root sections
+- **WHEN** a full-page candidate contains multiple visible top-level sections at mobile, tablet or desktop width
+- **THEN** the candidate receives repair guidance to group the sections in a single full-width page frame before saving
 #### Scenario: Repair remains incomplete
 - **WHEN** both proposals fail composition checks
 - **THEN** the run fails with quality diagnostics and the original document/history remains unchanged
@@ -32,6 +50,9 @@ Page proposals SHALL be checked for objective completeness before commit, and in
 #### Scenario: Bounded page illustrations
 - **WHEN** a full-page candidate has native vector axes sized only by unconstrained hug at mobile or desktop
 - **THEN** it receives explicit fixed/fill bounding and layered-frame guidance before persistence, without applying implicit geometry changes
+#### Scenario: Unbounded fill layer displaced in a free frame
+- **WHEN** a full-page candidate contains a visible vector in a free-layout frame that starts at a positive local offset and fills the entire parent axis without a maximum or an anchoring constraint, at 375, 768 or 1440 px
+- **THEN** the candidate receives actionable feedback through the existing bounded same-model repair before saving
 #### Scenario: Opaque authored text contrast
 - **WHEN** supported opaque authored text/background colors in a full-page candidate make copy or an action unreadable under4.5:1normal or3:1large contrast
 - **THEN** the proposal receives contrast feedback before persistence; unsupported transparency remains inconclusive
@@ -49,3 +70,14 @@ The feature SHALL be accepted using real provider generation and recorded headed
 #### Scenario: Puppy store acceptance
 - **WHEN** the simple puppy-store prompt is tested
 - **THEN** actual generated design and responsive browser evidence are reviewed independently of fixture results
+
+### Requirement: Browser geometry review before generation success
+The editor SHALL inspect full-page generation results using its actual canvas renderer at 375, 768 and 1440 CSS px before acknowledging successful render. It SHALL flag demonstrable horizontal artboard overflow, text outside its rendered box, and overlapping rendered text. Each finding SHALL identify the viewport and when available an affected layer. This check uses the committed revision and SHALL keep the document and history available if it fails.
+
+#### Scenario: Geometry issue after commit
+- **WHEN** the rendered committed full page has a geometry issue at any tested width
+- **THEN** the editor reports the finding through the render acknowledgement, the run displays a failure reason, and the saved revision stays available for correction
+
+#### Scenario: Clean full page or scoped edit
+- **WHEN** the three browser projections pass or the request is a scoped edit or component
+- **THEN** the existing render acknowledgement and semantic QA path remains available

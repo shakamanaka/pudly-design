@@ -136,6 +136,19 @@ describe('component template renderer', () => {
     expect((wrapper.get('[data-template-node-id="title"]').element as HTMLElement).style.fontFamily).toContain('Inter');
   });
 
+  it('lets a bounded cross-axis fill child inherit centered alignment', () => {
+    const document = fillDocument('vertical');
+    document.nodes.parent!.layout.align = 'center';
+    document.nodes.fill_one!.layout.width = { kind: 'fill', max: px(180) };
+    const wrapper = mount(CanvasNode, { props: { document, nodeId: 'parent', viewportWidth: 1000, selectedNodeIds: new Set<string>() } });
+    const parent = wrapper.element as HTMLElement;
+    const child = wrapper.get('[data-node-id="fill_one"]').element as HTMLElement;
+    expect(parent.style.alignItems).toBe('center');
+    expect(child.style.width).toBe('100%');
+    expect(child.style.maxWidth).toBe('180px');
+    expect(child.style.alignSelf).toBe('');
+  });
+
   it('uses flex growth for main-axis fill and positions free-layout anchors', () => {
     for (const mode of ['horizontal', 'vertical'] as const) {
       const document = fillDocument(mode);

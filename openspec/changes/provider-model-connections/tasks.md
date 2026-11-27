@@ -38,3 +38,5 @@
 - [x] 5.5 Reconcile every spec scenario to actual tests and acceptance artifacts; update the development journal and provider connection plan with completed evidence and unresolved live-provider limits.
 
 Acceptance reconciled on 2026-10-09 in docs/provider-verification.md: 12 requirements, 32 scenarios; full check 254 tests, lint, TypeScript and build; two headed recorded fixture flows; mutation baseline 43 and all 23 targeted mutants killed; real Codex Sol6.1/low render/export/reload acceptance. Claude/MiniMax remain live-unverified without credentials, as explicitly permitted by this manual-first scope. Unknown upstream errors retain a safe generic category; credentials use owner-only plaintext storage with durable cleanup. No archive/release/commit/push.
+
+- [x] 5.6 Align the panel’s native control indicators and verify keyboard interaction and responsive spacing.

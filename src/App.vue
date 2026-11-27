@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onErrorCaptured, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onErrorCaptured, onMounted, ref, shallowRef, watch } from 'vue';
 import { DEFAULT_OPERATION_CAPABILITIES, createNodeBase } from './domain/defaults';
 import type {
   DesignDocument,
@@ -12,6 +12,8 @@ import type {
   SemanticStyle,
 } from './domain/types';
 import CanvasNode from './ui/components/CanvasNode.vue';
+import CanvasGeometryReview from './ui/components/CanvasGeometryReview.vue';
+import { inferDesignIntent } from './application/design-brief';
 import InspectorPanel from './ui/components/InspectorPanel.vue';
 import ProviderConnections from './ui/components/ProviderConnections.vue';
 import ProjectExplorer from './ui/components/ProjectExplorer.vue';
@@ -59,6 +61,12 @@ let disposed = false;
 let canvasObserver: ResizeObserver | undefined;
 let autoFit = true;
 let renderFailure = '';
+type GeometryIssue = { code: 'text-overlap' | 'text-overflow' | 'horizontal-overflow'; width: number; nodeId?: string };
+const geometryReview = shallowRef<{
+  document: DesignDocument;
+  pageId: string;
+  finish: (message: string) => void;
+} | null>(null);
 onErrorCaptured(() => {
   renderFailure = 'A canvas component failed while rendering the committed design.';
   actionError.value = renderFailure;
@@ -385,10 +393,43 @@ const terminalStates = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'ROLLED_BACK
 function showRunOutcome(run: AgentRunRecord, events: RunResponse['events'] = []) {
   if (run.state === 'SUCCEEDED') notice.value = `Design saved at revision ${run.committedRevision ?? getCommittedRevision(events) ?? 'current'}.`;
   else if (run.state === 'CANCELLED') notice.value = 'Generation cancelled. The saved design remains available.';
-  else if (run.state === 'FAILED') actionError.value = run.qaResults.map(item => item.message).filter(Boolean).join(' ') || run.validationResults.map(item => item.message).filter(Boolean).join(' ') || 'The design run failed. The last committed document is still available.';
+  else if (run.state === 'FAILED') {
+    const errors = [...run.qaResults, ...run.validationResults]
+      .filter(item => item.severity === 'error' && item.message)
+      .map(item => item.message);
+    const saved = run.committedRevision === undefined ? '' : `Revision ${run.committedRevision} was saved. `;
+    actionError.value = saved + (errors.join(' ') || 'The design run failed.');
+  }
 }
 
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+function inspectRenderedPage(document: DesignDocument, pageId: string): Promise<string> {
+  return new Promise(resolve => {
+    const finish = (message: string) => {
+      clearTimeout(deadline);
+      if (geometryReview.value?.finish === finish) geometryReview.value = null;
+      resolve(message);
+    };
+    const deadline = window.setTimeout(() => finish('Browser layout review did not finish in time.'), 8_000);
+    geometryReview.value = { document, pageId, finish };
+  });
+}
+
+function completeGeometryReview({ issue }: { issue?: GeometryIssue }) {
+  const review = geometryReview.value;
+  if (!review || !issue) {
+    review?.finish('');
+    return;
+  }
+  const reasons = {
+    'text-overlap': 'text layers overlap',
+    'text-overflow': 'text extends beyond its box',
+    'horizontal-overflow': 'content extends beyond the artboard',
+  };
+  const layer = issue.nodeId ? review.document.nodes[issue.nodeId]?.name : undefined;
+  review.finish(`Browser layout review at ${issue.width}px: ${reasons[issue.code]}${layer ? ` near “${layer.slice(0, 80)}”` : ''}.`);
+}
+
 async function acknowledgeRendered(run: AgentRunRecord, events: RunResponse['events']) {
   const revision = run.committedRevision ?? getCommittedRevision(events);
   if (revision === undefined || acknowledgedRuns.has(run.id) || acknowledgingRuns.has(run.id)) return;
@@ -398,15 +439,25 @@ async function acknowledgeRendered(run: AgentRunRecord, events: RunResponse['eve
     const refreshed = await refreshProject();
     await nextTick();
     const renderedRevision = refreshed?.document.revision;
-    if (renderedRevision === revision && !renderFailure) {
-      await localApi.acknowledgeRendered(run.id, { revision, success: true });
-    } else {
-      await localApi.acknowledgeRendered(run.id, {
-        revision,
-        success: false,
-        message: renderFailure || `The project advanced to revision ${renderedRevision ?? 'unavailable'} before revision ${revision} could be rendered.`,
-      });
+    let failure = renderFailure;
+    const document = refreshed?.document;
+    if (!document || document.id !== run.documentId || renderedRevision !== revision) {
+      failure ||= `The project changed before revision ${revision} could be rendered.`;
+    } else if (!failure && run.documentFragment && inferDesignIntent({
+      prompt: run.userRequest, selectedNodeIds: run.selectedNodeIds, documentFragment: run.documentFragment,
+    }) === 'page') {
+      const reviewPageId = run.documentFragment.page?.id ?? document.pageOrder[0];
+      failure = reviewPageId && document.pages[reviewPageId]
+        ? await inspectRenderedPage(document, reviewPageId)
+        : 'Browser layout review could not find the generated page.';
+      failure ||= renderFailure;
+      const currentDocument = project.value?.document;
+      if (currentDocument?.id !== document.id || currentDocument.revision !== revision) {
+        failure ||= `The project changed during browser layout review of revision ${revision}.`;
+      }
     }
+    if (disposed) return;
+    await localApi.acknowledgeRendered(run.id, { revision, success: !failure, ...(failure ? { message: failure } : {}) });
     acknowledgedRuns.add(run.id);
   } catch (error) {
     actionError.value = `The committed revision ${revision} could not be confirmed by the renderer: ${friendlyError(error)}`;
@@ -536,6 +587,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   canvasObserver?.disconnect();
   disposed = true;
+  geometryReview.value?.finish('Browser layout review was interrupted.');
   pollEpoch += 1;
   window.removeEventListener('keydown', onGlobalKey);
 });
@@ -552,6 +604,14 @@ watch(() => documentModel.value?.id, (id) => {
     class="studio"
     aria-label="Pudly workspace"
   >
+    <CanvasGeometryReview
+      v-if="geometryReview"
+      :key="`${geometryReview.document.id}:${geometryReview.document.revision}`"
+      :document="geometryReview.document"
+      :page-id="geometryReview.pageId"
+      @complete="completeGeometryReview"
+      @error="geometryReview?.finish('Browser layout review could not measure the generated page.')"
+    />
     <header class="topbar">
       <div class="brand-lockup">
         <div
@@ -1182,13 +1242,23 @@ watch(() => documentModel.value?.id, (id) => {
 .run-sidebar-section { flex: 0 1 38%; min-height: 0; max-height: 38%; overflow: auto; overscroll-behavior: contain; padding: 13px 13px 16px; background: #191b22; border-top: 1px solid #30323b; }.run-sidebar-section .section-title { padding: 0 0 9px; }.run-sidebar__request { overflow-wrap: anywhere; color: #b7bac3; font-size: 11px; line-height: 1.5; }.run-sidebar__state { margin-top: 7px; color: #a5a4ff; font-size: 11px; }.context-details { margin-top: 11px; color: #9b9eaa; font-size: 10px; }.context-details summary { cursor: pointer; color: #b8bac4; }.context-details p { line-height: 1.5; }.context-details ul { margin: 4px 0; padding-left: 16px; }.event-list { margin: 6px 0 0; padding-left: 16px; max-height: 90px; overflow: auto; line-height: 1.5; }.text-button { display: block; border: 0; padding: 5px 0 0; color: #a8a5ff; background: transparent; font-size: 10px; cursor: pointer; }
 .editor-center { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; background: #25272f; }
 .canvas-toolbar { height: 42px; flex: 0 0 42px; display: flex; align-items: center; justify-content: space-between; padding: 0 11px; border-bottom: 1px solid #33353e; background: #202229; }.canvas-toolbar__left, .canvas-toolbar__middle, .canvas-toolbar__right { display: flex; align-items: center; gap: 4px; }.canvas-toolbar__middle { position: absolute; left: 50%; transform: translateX(-50%); }.canvas-toolbar button { height: 28px; padding: 0 9px; border: 1px solid transparent; }.canvas-toolbar button:hover:not(:disabled) { color: #f1f0ff; background: #2e303a; }.canvas-toolbar button:disabled { opacity: .4; cursor: not-allowed; }.canvas-toolbar .danger-tool { color: #b58d8d; font-size: 14px; }.current-page-label { color: #babdc6; font-size: 11px; }.selection-count { padding-left: 8px; border-left: 1px solid #42444e; color: #a6a5ff; font-size: 10px; }.canvas-toolbar__right { gap: 1px; }.canvas-toolbar .zoom-label { min-width: 45px; font: 10px ui-monospace, monospace; color: #9ca0aa; }
-.canvas-scroll { min-height: 0; flex: 1; overflow: auto; display: flex; align-items: safe center; justify-content: safe center; padding: 44px; background-color: #25272f; background-image: radial-gradient(#3b3d47 0.8px, transparent 0.8px); background-size: 17px 17px; }.canvas-scroll.is-pan-mode { cursor: grab; }.canvas-scroll.is-pan-mode:active { cursor: grabbing; }.canvas-shell { flex: 0 0 auto; position: relative; }.page-artboard { box-sizing: border-box; transform-origin: top left; position: relative; overflow: auto; display: flex; align-items: flex-start; justify-content: flex-start; padding: 0; gap: 0; background: #f4f5f7; color: #25272f; border-radius: 3px; box-shadow: 0 18px 50px rgb(0 0 0 / 34%), 0 0 0 1px rgb(255 255 255 / 10%); }
+.canvas-scroll { min-height: 0; flex: 1; overflow: auto; display: flex; align-items: safe center; justify-content: safe center; padding: 44px; background-color: #25272f; background-image: radial-gradient(#3b3d47 0.8px, transparent 0.8px); background-size: 17px 17px; }.canvas-scroll.is-pan-mode { cursor: grab; }.canvas-scroll.is-pan-mode:active { cursor: grabbing; }.canvas-shell { flex: 0 0 auto; position: relative; }
+.page-artboard, :deep(.geometry-review-artboard) { box-sizing: border-box; transform-origin: top left; position: relative; overflow: auto; display: flex; align-items: flex-start; justify-content: flex-start; padding: 0; gap: 0; background: #f4f5f7; color: #25272f; border-radius: 3px; box-shadow: 0 18px 50px rgb(0 0 0 / 34%), 0 0 0 1px rgb(255 255 255 / 10%); }
 .canvas-state { flex: 1; min-height: 300px; display: flex; align-items: center; justify-content: center; flex-direction: column; color: #a2a6b1; text-align: center; }.canvas-state p { font-size: 12px; }.canvas-state--empty { max-width: 390px; margin: auto; }.canvas-state__eyebrow { margin: 18px 0 0; color: #a8a6ff; font-size: 10px!important; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }.canvas-state h1 { margin: 8px 0; color: #ececf2; font-size: 23px; font-weight: 550; letter-spacing: -.02em; }.canvas-state--empty > p:not(.canvas-state__eyebrow) { line-height: 1.6; color: #969aa6; }
 .primary-button { margin-top: 13px; padding: 8px 12px; border: 1px solid #6967db; border-radius: 6px; background: #5b5ac0; color: white; font-size: 11px; cursor: pointer; }.primary-button:hover { background: #6a68d5; }.empty-illustration { position: relative; width: 92px; height: 72px; }.empty-illustration__frame { position: absolute; inset: 8px 13px 2px 3px; display: grid; gap: 5px; padding: 9px; border: 1px solid #686b84; border-radius: 8px; background: linear-gradient(135deg, #313340, #252630); transform: rotate(-7deg); }.empty-illustration__frame span { height: 6px; border-radius: 5px; background: #575968; }.empty-illustration__frame span:first-child { width: 60%; background: #8381e6; }.empty-illustration__frame span:nth-child(2) { width: 84%; }.empty-illustration__spark { position: absolute; right: 3px; top: 0; color: #c3a6ff; font-size: 22px; }.artboard-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #9ba0ab; text-align: center; pointer-events: none; }.artboard-empty__icon { font-size: 20px; color: #a3a0ff; }.artboard-empty p { margin: 8px 0 4px; font-size: 12px; }.artboard-empty span { font-size: 10px; color: #a9adb6; }
 .inspector--placeholder { width: 272px; flex: 0 0 272px; display: grid; place-items: center; background: #1b1d24; border-left: 1px solid var(--chrome-border); text-align: center; padding: 22px; }.inspector--placeholder h2 { margin: 0; font-size: 14px; }.inspector--placeholder p { color: #8e939f; font-size: 11px; line-height: 1.5; }
 .provider-menu { position: relative; max-width: 740px; margin: 0 auto 7px; font-size: 11px; color: #cbc8ff; }
 .provider-menu > summary { cursor: pointer; padding: 5px 0; }
 .provider-popover { position: absolute; bottom: 30px; left: 0; right: 0; z-index: 40; max-height: min(70dvh, 650px); overflow: auto; border: 1px solid #4b4c60; border-radius: 8px; background: #20222a; box-shadow: 0 12px 36px #0008; padding: 12px; }
+@media (width < 900px) {
+  .provider-popover {
+    position: fixed;
+    inset-inline: 12px;
+    bottom: 112px;
+    max-height: min(70dvh, calc(100dvh - 124px), 650px);
+    overscroll-behavior: contain;
+  }
+}
 .prompt-dock { flex: 0 0 auto; border-top: 1px solid #33353e; background: #1b1d24; padding: 10px max(16px, calc((100vw - 780px) / 2)) 9px; }.prompt-dock__context { display: flex; align-items: center; gap: 7px; margin: 0 auto 7px; max-width: 740px; color: #8f939e; font-size: 10px; }.prompt-spark { color: #aaa7ff; }.revision-pill { margin-left: auto; padding: 2px 6px; border: 1px solid #363842; border-radius: 4px; color: #a7a9b3; font: 9px ui-monospace, monospace; }.prompt-form { display: flex; align-items: center; gap: 9px; margin: 0 auto; max-width: 740px; padding: 8px 8px 8px 13px; border: 1px solid #444650; border-radius: 9px; background: #25272f; box-shadow: 0 3px 14px rgb(0 0 0 / 12%); }.prompt-form:focus-within { border-color: #7271d6; box-shadow: 0 0 0 2px rgb(114 113 214 / 12%); }.prompt-form textarea { resize: none; flex: 1; min-height: 25px; max-height: 100px; border: 0; outline: none; color: #e4e5eb; background: transparent; font-size: 12px; line-height: 1.5; }.prompt-form textarea::placeholder { color: #777c88; }.prompt-form textarea:disabled { opacity: .55; }.prompt-submit { width: 29px; height: 29px; display: grid; place-items: center; border: 0; border-radius: 7px; background: #7372dc; color: white; cursor: pointer; font-size: 17px; }.prompt-submit:disabled { color: #777b87; background: #383a44; cursor: not-allowed; }.prompt-dock__footer { display: flex; align-items: center; justify-content: space-between; max-width: 740px; margin: 7px auto 0; min-height: 23px; }.prompt-hint { color: #727783; font-size: 9px; }.prompt-hint kbd { margin-left: 4px; padding: 2px 4px; border: 1px solid #41434d; border-radius: 3px; background: #272932; color: #a2a5b0; font: 9px ui-monospace, monospace; }.history-controls { display: flex; align-items: center; gap: 2px; }.history-controls > button, .history-menu summary { display: flex; align-items: center; justify-content: center; gap: 4px; width: 27px; height: 25px; border: 0; border-radius: 5px; background: transparent; color: #a5a8b2; cursor: pointer; font-size: 14px; list-style: none; }.history-controls > button:hover:not(:disabled), .history-menu summary:hover { background: #2d2f38; color: white; }.history-controls > button:disabled { opacity: .3; cursor: not-allowed; }.history-menu { position: relative; }.history-menu summary { width: auto; padding: 0 7px; font-size: 11px; }.history-menu summary::-webkit-details-marker { display: none; }.history-popover { position: absolute; z-index: 20; right: 0; bottom: 31px; width: 270px; max-height: 330px; overflow: auto; padding: 13px; border: 1px solid #41434e; border-radius: 8px; background: #23252d; box-shadow: 0 12px 40px rgb(0 0 0 / 42%); }.snapshot-form label { display: block; color: #c3c5ce; font-size: 10px; margin-bottom: 7px; }.snapshot-form > div { display: flex; gap: 6px; }.snapshot-form input { min-width: 0; flex: 1; padding: 6px 7px; border: 1px solid #40434c; border-radius: 4px; color: #eee; background: #1c1e25; font-size: 10px; }.snapshot-form button, .snapshot-row button { border: 1px solid #5554a6; border-radius: 4px; padding: 5px 8px; color: #d8d7ff; background: #39385f; font-size: 10px; cursor: pointer; }.snapshot-form button:disabled { opacity: .4; }.snapshot-list { display: grid; gap: 7px; margin-top: 12px; }.snapshot-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-top: 7px; border-top: 1px solid #353741; }.snapshot-row span { display: grid; gap: 3px; min-width: 0; }.snapshot-row strong { overflow: hidden; text-overflow: ellipsis; color: #d3d5dd; font-size: 10px; font-weight: 500; }.snapshot-row small, .snapshot-empty { color: #868b97; font-size: 9px; }.snapshot-row button { flex: 0 0 auto; }.snapshot-empty { margin: 12px 0 0; }
 .run-status-line { display: flex; align-items: center; gap: 6px; color: #b1afff; font-size: 10px; }.run-status-line.state-failed { color: #f0a2a2; }.run-status-line.state-succeeded { color: #86d3ac; }.run-status-line .run-dot { width: 6px; height: 6px; background: #a4a1ff; animation: pulse 1s infinite; }.run-status-line.state-failed .run-dot { background: #e57979; animation: none; }.run-status-line.state-succeeded .run-dot { background: #5ac68f; animation: none; }.button-spinner, .state-spinner { border: 2px solid rgb(255 255 255 / 28%); border-top-color: white; border-radius: 50%; animation: spin .8s linear infinite; }.button-spinner { width: 13px; height: 13px; }.state-spinner { width: 22px; height: 22px; border-color: #41434e; border-top-color: #9795ff; }.export-result { position: fixed; z-index: 30; right: 16px; top: 62px; display: grid; gap: 3px; min-width: 225px; padding: 11px 32px 11px 12px; border: 1px solid #4b4b6f; border-radius: 7px; background: #28283c; color: #e6e4ff; font-size: 10px; box-shadow: 0 8px 30px rgb(0 0 0 / 35%); }.export-result span { color: #aaaab9; }.export-result button { position: absolute; right: 5px; top: 4px; border: 0; background: transparent; color: #aeb0bc; cursor: pointer; }.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }@keyframes pulse { 50% { opacity: .35; } }

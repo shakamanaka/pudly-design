@@ -52,6 +52,7 @@ const tokens: DesignToken[] = [
   { id: 'color.muted', name: 'Muted', category: 'color', value: { hex: '#6B7280' } },
   { id: 'color.border', name: 'Border', category: 'color', value: { hex: '#D1D5DB' } },
   { id: 'color.danger', name: 'Danger', category: 'color', value: { hex: '#B91C1C' } },
+  { id: 'typography.editorial-display', name: 'Editorial display', category: 'typography', value: { fontFamily: 'Georgia, Times New Roman, serif', fontSizePx: 48, weight: 400, lineHeight: 1.04 } },
   { id: 'typography.title', name: 'Title', category: 'typography', value: { fontFamily: 'Inter, sans-serif', fontSizePx: 24, weight: 700, lineHeight: 1.25 } },
   { id: 'typography.body', name: 'Body', category: 'typography', value: { fontFamily: 'Inter, sans-serif', fontSizePx: 16, weight: 400, lineHeight: 1.5 } },
   { id: 'typography.label', name: 'Label', category: 'typography', value: { fontFamily: 'Inter, sans-serif', fontSizePx: 14, weight: 600, lineHeight: 1.4 } },

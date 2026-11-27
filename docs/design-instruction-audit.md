@@ -1,0 +1,26 @@
+# Design instruction audit · UMBRAL
+
+Reviewed the shared brief, operation reference, structured output schema, model context, composition gate, and browser render acknowledgement. Replayed the saved Luna candidate and its fourth revision against the new detector.
+
+| Stage | Finding | Improvement |
+| --- | --- | --- |
+| Brief | Full-page guidance called for centered reading lanes and vertical flow, while the concrete wire reference showed a 400 px card without gap or padding. The null layout also has zero gap and padding. The text and vector examples supplied null layouts. | Full-page examples now demonstrate a fill root, a centered reading lane with a 1,120 px maximum, 24 px inline insets and 16 px gap, and an explicitly sized vector. The brief says to recheck insets after breakpoint overrides. The example figures are starting values for reading lanes. |
+| Wire protocol | Both Codex and Claude consume the same brief and operation reference. The current UMBRAL prompt appears twice. Claude's exact model completed connection verification but exhausted its structured-output retries on the full generation. The compact experiment changed the wire format, coordinates and typography contract, so it does not isolate the cause of the retries. | Measure prompt sections and schema separately. Prototype a compact protocol in an isolated trial and compare both route fidelity and output cost. |
+| Context | The scoped fragment includes the selected subtree or page plus tokens and component definitions. The input also includes design-system policy and catalog. The serialized UMBRAL test request was 12,320 bytes, with an 8,579-byte document fragment and a 711-byte policy/catalog section. | Audit which context fields each operation really needs before removing information. Preserve revision and scope inputs used for deterministic validation. |
+| Precommit checks | Counts, contrast, root flow and simple sizing heuristics catch several structural mistakes. The image-led row heuristics use English keywords and do not trigger on the Spanish UMBRAL brief. They also count fill children or text length rather than real geometry. A vector with both an offset and a fill axis could pass. | Reject the demonstrably displaced, unbounded fill-vector case at the three tested widths. Keep unknown or intentionally bounded cases for geometry review. Make future intent detection explicit or test localized terms. |
+| Browser acknowledgement | The editor acknowledges the expected revision after Vue flushes if there was no captured renderer error. Application QA then validates the document and design system. Neither action measures computed gutters, real text bounds, sibling overlap or clipped art. | Add browser measurement at 375, 768 and 1440 px with named nodes and expected container relationships. Treat evidence from a rendered viewport as separate from semantic validation. |
+| Design review | In UMBRAL, a centered lane and a coherent agenda mattered more than the number of layers. A geometric check that finds no horizontal scroll can still miss text painted over other text. | Review edge clearance, text overlap, shared alignment axes, visual focal point and hierarchy separately. Record any proposed repair and compare both renders. |
+
+## Reproducible measurements
+
+The current Claude test request with all six operations had a 2,507-byte user prompt, an 8,332-byte assembled brief, a 6,811-byte operation reference, a 28,098-byte final prompt and a separately serialized 12,655-byte schema. The final prompt contains two verbatim JSON-string copies of the user prompt. These are local UTF-8 sizes and cannot be converted into provider billing tokens by a fixed ratio.
+
+The new detector returns `quality.vector-offset` on the original Luna export and the fourth revision. The original has positive x and y offsets on fill vectors. Revision 4 fixed page-wide horizontal overflow, but seven layers still fill their free-layout frame vertically from a positive y offset. A diagnostic replay with both offsets zeroed in memory passes. The replay does not change either saved revision.
+
+The chosen first patch changes guidance and a bounded semantic check. General gutter/overlap measurement, the run comparison UI, and Claude transport reliability require separate acceptance evidence. No new live model generation was used to score this patch.
+
+## Browser follow-up
+
+The web editor now measures text overflow, text overlap and horizontal artboard overflow at 375, 768 and 1440 CSS px on the committed full-page revision. A failed check reports the width and available affected layer, and the revision stays accessible. Text measurement accounts for tight line heights and hanging spaces on wrapped lines.
+
+Replaying the saved UMBRAL artifacts in Chromium and WebKit flagged horizontal overflow near “Fechas del encuentro” on the original Luna design and title overflow in `hero-title` on the Haiku compact recovery, both at 375 px. Luna revision 4 and the art-directed Río Vivo passed this browser check. The earlier semantic vector-position detector still flags Luna revision 4 when its original proposal is replayed. The two checks measure different geometry. Evaluation of minimum padding and aesthetic quality remains open.
