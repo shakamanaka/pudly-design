@@ -351,6 +351,11 @@ function applyOne(document: DesignDocument, operation: Operation, index: number,
   return bad('operation.unsupported', 'Operation is not implemented.', nodeId);
 }
 
+/** Internal: single-operation path reused by replay. Not a public mutation entry point; no validation or revision handling. */
+export function applyOperationStep(document: DesignDocument, operation: Operation, index: number, batch: OperationBatch): { inverse?: Operation[]; diagnostic?: Diagnostic } {
+  return applyOne(document, operation, index, batch);
+}
+
 export function applyBatch(
   documentInput: unknown,
   batchInput: unknown,
