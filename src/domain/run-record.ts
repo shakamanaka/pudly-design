@@ -12,6 +12,8 @@ export const MAX_RUN_ATTEMPTS = 10;
 const MAX_ATTEMPT_PHASES = 64;
 const MAX_TIMELINE_ENTRIES = 500;
 export const MAX_PROMPT_DELTA_CHARS = 200_000;
+export const MAX_RESPONSE_SUMMARY_CHARS = 4_000;
+export const MAX_FORMAT_RETRY_COUNT = 10_000;
 export const MAX_FORMAT_RETRY_MESSAGES = 10;
 export const MAX_FORMAT_RETRY_MESSAGE_CHARS = 500;
 export const MAX_ISSUES_PER_VIEWPORT = 20;
@@ -121,19 +123,20 @@ function timestampField(value: unknown, path: string, diagnostics: Diagnostic[])
 
 function checkTelemetry(value: unknown, path: string, diagnostics: Diagnostic[]): void {
   if (!isRecord(value)) { addDiagnostic(diagnostics, 'run-record.telemetry-shape', 'Telemetry must be an object.', path); return; }
-  if (!hasOnlyKeys(value, ['usage', 'costUsd', 'providerDurationMs', 'providerSessionId', 'formatRetries'], path, diagnostics)) return;
+  if (!hasOnlyKeys(value, ['usage', 'costUsd', 'providerDurationMs', 'wallClockMs', 'providerSessionId', 'formatRetries'], path, diagnostics)) return;
   if (value.usage !== undefined) {
     if (!isRecord(value.usage)) addDiagnostic(diagnostics, 'run-record.usage-shape', 'Usage must be an object.', `${path}.usage`);
     else if (hasOnlyKeys(value.usage, USAGE_KEYS, `${path}.usage`, diagnostics)) for (const key of USAGE_KEYS) if (value.usage[key] !== undefined) nonNegativeNumber(value.usage[key], `${path}.usage.${key}`, diagnostics);
   }
   if (value.costUsd !== undefined) nonNegativeNumber(value.costUsd, `${path}.costUsd`, diagnostics, 1_000_000);
   if (value.providerDurationMs !== undefined) nonNegativeNumber(value.providerDurationMs, `${path}.providerDurationMs`, diagnostics, 86_400_000 * 7);
+  if (value.wallClockMs !== undefined) nonNegativeNumber(value.wallClockMs, `${path}.wallClockMs`, diagnostics, 86_400_000 * 7);
   if (value.providerSessionId !== undefined) requiredString(value.providerSessionId, `${path}.providerSessionId`, diagnostics, 256);
   if (value.formatRetries !== undefined) {
     const retries = value.formatRetries;
     if (!isRecord(retries)) { addDiagnostic(diagnostics, 'run-record.retries-shape', 'formatRetries must be an object.', `${path}.formatRetries`); return; }
     if (!hasOnlyKeys(retries, ['count', 'messages'], `${path}.formatRetries`, diagnostics)) return;
-    if (!isNonNegativeInteger(retries.count) || retries.count > 10_000) addDiagnostic(diagnostics, 'run-record.retries-count', 'Retry count must be a bounded non-negative integer.', `${path}.formatRetries.count`);
+    if (!isNonNegativeInteger(retries.count) || retries.count > MAX_FORMAT_RETRY_COUNT) addDiagnostic(diagnostics, 'run-record.retries-count', 'Retry count must be a bounded non-negative integer.', `${path}.formatRetries.count`);
     if (!Array.isArray(retries.messages) || retries.messages.length > MAX_FORMAT_RETRY_MESSAGES) addDiagnostic(diagnostics, 'run-record.retries-messages', `At most ${MAX_FORMAT_RETRY_MESSAGES} retry messages are kept.`, `${path}.formatRetries.messages`);
     else retries.messages.forEach((message, index) => { if (typeof message !== 'string' || message.length > MAX_FORMAT_RETRY_MESSAGE_CHARS) addDiagnostic(diagnostics, 'run-record.retries-message', `Retry messages must be strings of at most ${MAX_FORMAT_RETRY_MESSAGE_CHARS} characters.`, `${path}.formatRetries.messages[${index}]`); });
   }
@@ -173,7 +176,7 @@ function checkAttempts(value: unknown, record: Record<string, unknown>, diagnost
   value.forEach((attempt, position) => {
     const path = `$.attempts[${position}]`;
     if (!isRecord(attempt)) { addDiagnostic(diagnostics, 'run-record.attempt-shape', 'Attempt must be an object.', path); return; }
-    if (!hasOnlyKeys(attempt, ['index', 'kind', 'startedAt', 'finishedAt', 'phases', 'prompt', 'promptDelta', 'trigger', 'findings', 'proposedOperationCount', 'draftOperations', 'outcome', 'telemetry'], path, diagnostics)) return;
+    if (!hasOnlyKeys(attempt, ['index', 'kind', 'startedAt', 'finishedAt', 'phases', 'prompt', 'promptDelta', 'promptDeltaTruncated', 'responseSummary', 'trigger', 'findings', 'proposedOperationCount', 'draftOperations', 'draftOmitted', 'outcome', 'telemetry'], path, diagnostics)) return;
     if (attempt.index !== position) addDiagnostic(diagnostics, 'run-record.attempt-index', 'Attempt index must equal its position.', `${path}.index`);
     if (!['initial', 'composition-repair'].includes(String(attempt.kind))) addDiagnostic(diagnostics, 'run-record.attempt-kind', 'Attempt kind is invalid.', `${path}.kind`);
     timestampField(attempt.startedAt, `${path}.startedAt`, diagnostics);
@@ -190,6 +193,9 @@ function checkAttempts(value: unknown, record: Record<string, unknown>, diagnost
       }
     }
     if (attempt.promptDelta !== undefined && (typeof attempt.promptDelta !== 'string' || attempt.promptDelta.length > MAX_PROMPT_DELTA_CHARS)) addDiagnostic(diagnostics, 'run-record.prompt-delta', `promptDelta must be a string of at most ${MAX_PROMPT_DELTA_CHARS} characters.`, `${path}.promptDelta`);
+    if (attempt.promptDeltaTruncated !== undefined && typeof attempt.promptDeltaTruncated !== 'boolean') addDiagnostic(diagnostics, 'run-record.prompt-delta-truncated', 'promptDeltaTruncated must be a boolean.', `${path}.promptDeltaTruncated`);
+    if (attempt.draftOmitted !== undefined && typeof attempt.draftOmitted !== 'boolean') addDiagnostic(diagnostics, 'run-record.draft-omitted', 'draftOmitted must be a boolean.', `${path}.draftOmitted`);
+    if (attempt.responseSummary !== undefined && (typeof attempt.responseSummary !== 'string' || attempt.responseSummary.length > MAX_RESPONSE_SUMMARY_CHARS)) addDiagnostic(diagnostics, 'run-record.response-summary', `responseSummary must be a string of at most ${MAX_RESPONSE_SUMMARY_CHARS} characters.`, `${path}.responseSummary`);
     checkDiagnosticList(attempt.trigger, `${path}.trigger`, diagnostics);
     checkDiagnosticList(attempt.findings, `${path}.findings`, diagnostics);
     if (attempt.proposedOperationCount !== undefined && (!isNonNegativeInteger(attempt.proposedOperationCount) || attempt.proposedOperationCount > 100_000)) addDiagnostic(diagnostics, 'run-record.attempt-operation-count', 'proposedOperationCount must be a bounded non-negative integer.', `${path}.proposedOperationCount`);
@@ -225,6 +231,20 @@ export function validateRenderReview(value: unknown, path = '$.renderReview'): V
     });
   });
   return diagnostics.length > 0 ? validationFailure(diagnostics) : validationOk(value as unknown as RenderReviewResult, diagnostics);
+}
+
+/** Headroom below the persisted cap so later small appends (timeline, phases) still fit. */
+export const RECORD_SIZE_BUDGET = MAX_RUN_RECORD_BYTES - 64 * 1024;
+/**
+ * Draft operations are observability data: when a record would exceed its size budget they are dropped
+ * (flagging `draftOmitted`), so recording them can never make a run unsaveable.
+ */
+export function fitRecordSize(record: AgentRunRecord, budget = RECORD_SIZE_BUDGET): void {
+  const size = safeSerializedSize(record);
+  if (size !== null && size <= budget) return;
+  for (const attempt of record.attempts ?? []) {
+    if (attempt.draftOperations) { delete attempt.draftOperations; attempt.draftOmitted = true; }
+  }
 }
 
 /** Strictly validates persisted run data before it enters the application. */

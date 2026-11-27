@@ -8,6 +8,8 @@ import type { ProjectService } from "../src/application/project-service";
 
 const MAX_BODY_BYTES = 1_048_576;
 export const DEFAULT_LOCAL_PORT = 5174;
+/** The runs list carries a preview of each prompt delta; the single-run route returns it in full. */
+const LIST_PROMPT_DELTA_CHARS = 2_000;
 type LocalBoundary = { hosts: ReadonlySet<string>; origins: ReadonlySet<string> };
 /** Loopback-only allow lists for the configured port; the Vite dev UI (5173) may call the API through its proxy. */
 function localBoundary(port: number): LocalBoundary {
@@ -259,7 +261,12 @@ export function createLocalApiHandler(service: LocalApiService, options: RouterO
         if (request.method === "GET" && pathname === "/api/runs") {
           // Draft operations of uncommitted attempts can be large; they are served only by the single-run route.
           const runs = service.listRuns().map((run) => run.attempts
-            ? { ...run, attempts: run.attempts.map((attempt) => { const summary = { ...attempt }; delete summary.draftOperations; return summary; }) }
+            ? { ...run, attempts: run.attempts.map((attempt) => {
+              const summary = { ...attempt };
+              delete summary.draftOperations;
+              if (summary.promptDelta !== undefined && summary.promptDelta.length > LIST_PROMPT_DELTA_CHARS) { summary.promptDelta = summary.promptDelta.slice(0, LIST_PROMPT_DELTA_CHARS); summary.promptDeltaTruncated = true; }
+              return summary;
+            }) }
             : run);
           sendJson(response, 200, { runs }); return;
         }
@@ -292,7 +299,7 @@ export function createLocalApiHandler(service: LocalApiService, options: RouterO
           }
           if (request.method === "POST" && runMatch[2] === "rendered") {
             const body = assertObject(await readJson(request, bodyLimit), ["revision", "success", "message", "review"], ["revision", "success"]);
-            if (!Number.isSafeInteger(body.revision) || typeof body.success !== "boolean" || (body.message !== undefined && typeof body.message !== "string") || (body.review !== undefined && !isRecord(body.review))) {
+            if (!Number.isSafeInteger(body.revision) || typeof body.success !== "boolean" || (body.message !== undefined && typeof body.message !== "string")) {
               throw Object.assign(new Error("Render acknowledgement fields are invalid."), { status: 400, code: "render.invalid_request" });
             }
             const run = await service.acknowledgeRender(runMatch[1]!, body.revision as number, body.success, body.message as string | undefined, body.review);

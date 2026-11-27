@@ -150,16 +150,43 @@ describe('run observability API', () => {
     await finish(service, runId);
     const review = { startedAt: new Date().toISOString(), durationMs: 640, outcome: 'passed', viewports: [375, 768, 1440].map(width => ({ width, issues: [] })) };
 
-    const invalid = await call(port, 'POST', `/api/runs/${runId}/rendered`, { origin: LOCAL, body: { revision: 1, success: true, review: { ...review, viewports: [{ width: 999, issues: [] }] } } });
-    expect(invalid.status).toBe(400);
-    expect(json<{ error: { code: string } }>(invalid).error.code).toBe('render.invalid_review');
-    expect((await call(port, 'POST', `/api/runs/${runId}/rendered`, { origin: LOCAL, body: { revision: 1, success: true, review: 'nope' } })).status).toBe(400);
-    expect(service.getRun(runId).run.state).toBe('RENDERING');
-
     const ok = await call(port, 'POST', `/api/runs/${runId}/rendered`, { origin: LOCAL, body: { revision: 1, success: true, review } });
     expect(ok.status).toBe(200);
     expect(json<{ run: AgentRunRecord }>(ok).run).toMatchObject({ state: 'SUCCEEDED', renderReview: review });
     expect(service.getRun(runId).run.renderReview).toEqual(review);
+  });
+
+  it('drops an invalid review over HTTP with a warning and completes the acknowledgement', async () => {
+    const agent = new StepAgent([request => ({ operations: pageProposal(request.documentFragment.page!.id) })]);
+    const { service, port } = await boot(agent);
+    const { runId } = await service.startRun('Build a simple puppy shop page', [], 0);
+    await finish(service, runId);
+    const bad = await call(port, 'POST', `/api/runs/${runId}/rendered`, { origin: LOCAL, body: { revision: 1, success: true, review: 'nope' } });
+    expect(bad.status).toBe(200);
+    const run = json<{ run: AgentRunRecord }>(bad).run;
+    expect(run.state).toBe('SUCCEEDED');
+    expect(run.renderReview).toBeUndefined();
+    expect(run.validationResults.map(issue => issue.code)).toContain('render.review_invalid');
+  });
+
+  it('truncates promptDelta to 2,000 characters in the runs list only, keeping it whole on the single-run route', async () => {
+    const delta = `\n\nComposition repair feedback: ${'long finding. '.repeat(400)}`;
+    const attempt = (index: number, promptDelta?: string) => ({ index, kind: index ? 'composition-repair' : 'initial', startedAt: 'x', phases: [], trigger: [], findings: [], ...(promptDelta ? { promptDelta } : {}) });
+    const record = { id: 'r1', attempts: [attempt(0), attempt(1, delta), attempt(2, 'short delta')] };
+    const stub = { listRuns: () => [record], getRun: () => ({ run: record, events: [] }), getCapabilities: () => ({}) } as unknown as Parameters<typeof createLocalApiHandler>[0];
+    const server = createServer(createLocalApiHandler(stub));
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    closers.push(() => new Promise<void>(resolve => server.close(() => resolve())));
+    const port = (server.address() as AddressInfo).port;
+    expect(delta.length).toBeGreaterThan(5000);
+    const listed = json<{ runs: Array<{ attempts: Array<{ promptDelta?: string; promptDeltaTruncated?: boolean }> }> }>(await call(port, 'GET', '/api/runs')).runs[0]!.attempts;
+    expect(listed[1]!.promptDelta).toBe(delta.slice(0, 2000));
+    expect(listed[1]!.promptDeltaTruncated).toBe(true);
+    expect(listed[2]).toMatchObject({ promptDelta: 'short delta' });
+    expect(listed[2]!.promptDeltaTruncated).toBeUndefined();
+    const single = json<{ run: { attempts: Array<{ promptDelta?: string }> } }>(await call(port, 'GET', '/api/runs/r1'));
+    expect(single.run.attempts[1]!.promptDelta).toBe(delta);
+    expect(record.attempts[1]!.promptDelta).toBe(delta);
   });
 
   it('still accepts an acknowledgement with no review (older clients)', async () => {

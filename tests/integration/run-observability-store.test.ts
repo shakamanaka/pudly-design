@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LocalRunArtifactStore } from '../../src/adapters/persistence/local-run-artifacts';
 import { LocalAgentRunStore } from '../../src/adapters/persistence/local-run-store';
 import { createNodeBase } from '../../src/domain/defaults';
-import { validateAgentRunRecord } from '../../src/domain/run-record';
+import { fitRecordSize, MAX_RUN_RECORD_BYTES, validateAgentRunRecord } from '../../src/domain/run-record';
 import type { AgentRunRecord, RunAttempt } from '../../src/domain/types';
 
 const roots: string[] = [];
@@ -106,6 +106,51 @@ describe('run record validator bounds for observability fields', () => {
     rejects(record => { (record.renderReview!.viewports[0]!.issues[0] as { code: string }).code = 'overflow'; }, 'run-record.review-code');
     rejects(record => { record.renderReview!.viewports.push({ width: 375, issues: [] }, { width: 375, issues: [] }); }, 'run-record.review-viewports');
     rejects(record => { record.renderReview!.durationMs = -2; });
+  });
+});
+
+describe('observability size and new fields', () => {
+  it('drops draft operations from a record that would exceed the 8 MB cap, keeping the count and a flag', async () => {
+    const record = v2Record();
+    // Padding makes the serialized record larger than the cap, as a near-limit document fragment would.
+    record.userRequest = 'u'.repeat(20_000);
+    record.attempts![0]!.findings = Array.from({ length: 2_000 }, () => ({ code: 'quality.visual-content', message: 'm'.repeat(1_900), severity: 'error' as const }));
+    record.attempts![1]!.findings = Array.from({ length: 2_000 }, () => ({ code: 'quality.visual-content', message: 'm'.repeat(1_900), severity: 'error' as const }));
+    record.qaResults = Array.from({ length: 1_000 }, () => ({ code: 'quality.visual-content', message: 'm'.repeat(1_900), severity: 'error' as const }));
+    expect(JSON.stringify(record).length).toBeGreaterThan(MAX_RUN_RECORD_BYTES);
+    expect(record.attempts![0]!.draftOperations).toBeDefined();
+    fitRecordSize(record);
+    expect(record.attempts![0]!.draftOperations).toBeUndefined();
+    expect(record.attempts![0]!).toMatchObject({ draftOmitted: true, proposedOperationCount: 1 });
+    // Findings are untouched: only the draft is sacrificed.
+    expect(record.attempts![0]!.findings).toHaveLength(2_000);
+    // Without the draft the (still large) record fits the validator bound for small records.
+    const small = v2Record();
+    small.attempts![0]!.draftOmitted = true;
+    delete small.attempts![0]!.draftOperations;
+    expect(validateAgentRunRecord(small).ok).toBe(true);
+    const untouched = v2Record();
+    fitRecordSize(untouched);
+    expect(untouched.attempts![0]!.draftOperations).toBeDefined();
+    expect(untouched.attempts![0]!.draftOmitted).toBeUndefined();
+  });
+
+  it('bounds responseSummary, draftOmitted, promptDeltaTruncated and wallClockMs', () => {
+    const valid = v2Record();
+    valid.attempts![0]!.responseSummary = 's'.repeat(4_000);
+    valid.attempts![0]!.draftOmitted = true;
+    valid.attempts![0]!.promptDeltaTruncated = true;
+    valid.attempts![0]!.telemetry!.wallClockMs = 1234;
+    expect(validateAgentRunRecord(valid).ok).toBe(true);
+    for (const mutate of [
+      (record: AgentRunRecord) => { record.attempts![0]!.responseSummary = 's'.repeat(4_001); },
+      (record: AgentRunRecord) => { (record.attempts![0] as Record<string, unknown>).draftOmitted = 'yes'; },
+      (record: AgentRunRecord) => { record.attempts![0]!.telemetry!.wallClockMs = -1; },
+    ]) {
+      const record = v2Record();
+      mutate(record);
+      expect(validateAgentRunRecord(record).ok).toBe(false);
+    }
   });
 });
 

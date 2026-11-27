@@ -6,7 +6,7 @@ import {
 } from '../domain/index';
 import { CodingAgentError } from '../domain/agent-error';
 import { validateRenderReview } from '../domain/index';
-import { isValidProviderTelemetry, MAX_PROMPT_DELTA_CHARS } from '../domain/run-record';
+import { fitRecordSize, isValidProviderTelemetry, MAX_PROMPT_DELTA_CHARS, MAX_RESPONSE_SUMMARY_CHARS } from '../domain/run-record';
 import type {
   AgentRunRecord, AgentRunStore, ApplyResult, CodingAgent, DesignDocument, DesignExporter, DesignPersistence, Diagnostic,
   ExportResult, Operation, PersistedProjectEnvelope, RenderReviewResult, RunAttempt, RunAttemptKind, RunAttemptOutcome, RunEvent, RunState, SnapshotRecord,
@@ -63,6 +63,7 @@ export class ProjectService implements ProjectLibrary {
           record.finishedAt = timestamp();
           const openAttempt = record.attempts?.at(-1);
           if (openAttempt && openAttempt.finishedAt === undefined) { openAttempt.outcome ??= 'failed'; openAttempt.finishedAt = record.finishedAt; }
+          (record.timeline ??= []).push({ state: 'FAILED', at: record.finishedAt, ...(openAttempt ? { attemptIndex: openAttempt.index } : {}) });
           const issue = diagnostic('run.interrupted', 'This generation was interrupted by an application restart. It will not be rerun.');
           record.validationResults.push(issue);
           if (committedRevision !== undefined) record.committedRevision = committedRevision;
@@ -297,11 +298,25 @@ export class ProjectService implements ProjectLibrary {
   async acknowledgeRender(id: string, revision: number, success: boolean, message?: string, review?: unknown): Promise<AgentRunRecord> {
     const managed = this.requireRun(id);
     if (managed.record.state !== 'RENDERING' || managed.record.committedRevision !== revision) throw new ApplicationError('render.conflict', 'This rendering acknowledgement does not match the committed design.');
+    // The review is observational: an invalid or inconsistent one is reported as a warning and never blocks the acknowledgement.
     let renderReview: RenderReviewResult | undefined;
+    const warn = (code: string, text: string) => {
+      const warning: Diagnostic = { code, message: text, severity: 'warning' };
+      managed.record.validationResults.push(warning);
+      managed.events.push({ type: 'diagnostic', runId: managed.record.id, diagnostic: structuredClone(warning) });
+    };
     if (review !== undefined) {
       const parsed = validateRenderReview(review);
-      if (!parsed.ok) throw new ApplicationError('render.invalid_review', `The render review is invalid: ${parsed.diagnostics[0]?.message ?? 'unexpected shape.'}`);
-      renderReview = structuredClone(parsed.value);
+      if (!parsed.ok) warn('render.review_invalid', `The browser review was ignored because it was invalid: ${parsed.diagnostics[0]?.message ?? 'unexpected shape.'}`);
+      else {
+        renderReview = structuredClone(parsed.value);
+        // `success` is authoritative; a review that disagrees is normalized to it.
+        const expected = success ? 'passed' : renderReview.outcome === 'passed' ? 'failed' : renderReview.outcome;
+        if (renderReview.outcome !== expected || (success && renderReview.outcome !== 'passed')) {
+          warn('render.review_inconsistent', `The browser review reported "${renderReview.outcome}" but the acknowledgement reported ${success ? 'success' : 'failure'}; the acknowledgement was used.`);
+          renderReview.outcome = expected;
+        }
+      }
     }
     if (managed.renderTimer) clearTimeout(managed.renderTimer);
     if (renderReview) managed.record.renderReview = renderReview;
@@ -339,7 +354,12 @@ export class ProjectService implements ProjectLibrary {
     if (!attempt) return;
     attempt.outcome = outcome;
     if (findings) attempt.findings = structuredClone(findings.slice(0, 50));
-    if (draft?.length) attempt.draftOperations = structuredClone(draft);
+    if (draft?.length) this.keepDraft(managed, attempt, draft);
+  }
+  /** Draft operations are observability data: they are dropped, never allowed to make the record unsaveable. */
+  private keepDraft(managed: ManagedRun, attempt: RunAttempt, draft: Operation[]): void {
+    attempt.draftOperations = structuredClone(draft);
+    fitRecordSize(managed.record);
   }
   private finishAttempt(managed: ManagedRun, outcome: RunAttemptOutcome): void {
     const attempt = this.openAttempt(managed);
@@ -394,6 +414,7 @@ export class ProjectService implements ProjectLibrary {
       if (!response || typeof response !== 'object' || !('operations' in response)) { this.markAttempt(managed, 'rejected'); throw new ApplicationError('agent.response', 'The model did not return structured design operations.'); }
       const attemptRecord = this.openAttempt(managed);
       if (attemptRecord && Array.isArray(response.operations)) attemptRecord.proposedOperationCount = response.operations.length;
+      if (attemptRecord && 'summary' in response && typeof response.summary === 'string') attemptRecord.responseSummary = response.summary.slice(0, MAX_RESPONSE_SUMMARY_CHARS);
       await this.state(managed, 'VALIDATING_OPERATIONS');
       if (terminal.has(managed.record.state)) return;
       const parsed = parseBatch({ id: randomUUID(), documentId: request.documentId, expectedRevision: request.baseRevision, source: 'agent', runId: request.runId, capabilitySet: request.operationCapabilities, operations: response.operations });
@@ -422,7 +443,7 @@ export class ProjectService implements ProjectLibrary {
       if (!quality.length) break;
       if (attempt === 1) { this.markAttempt(managed, 'rejected', quality, batch.operations); throw new ApplicationError('quality.incomplete', 'The page still needs composition work after one repair. No incomplete draft was saved.'); }
       const requested = this.openAttempt(managed);
-      if (requested) requested.draftOperations = structuredClone(batch.operations);
+      if (requested) this.keepDraft(managed, requested, batch.operations);
       this.finishAttempt(managed, 'repair-requested');
       managed.events.push({ type: 'progress', runId: managed.record.id, phase: 'RUNNING', message: 'Review found an incomplete page. Refining composition before saving.' });
       for (const issue of quality) managed.events.push({ type: 'diagnostic', runId: managed.record.id, diagnostic: { ...issue, severity: 'warning' } });
@@ -457,6 +478,7 @@ export class ProjectService implements ProjectLibrary {
   private async persistState(managed: ManagedRun, state: RunState): Promise<void> {
     if (terminal.has(managed.record.state)) return;
     const candidate = structuredClone(managed.record);
+    fitRecordSize(candidate);
     candidate.state = state;
     const at = timestamp();
     const attempt = candidate.attempts?.at(-1);

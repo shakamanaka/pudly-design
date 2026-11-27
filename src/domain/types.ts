@@ -356,7 +356,10 @@ export type ProviderFormatRetries = { count: number; messages: string[] };
 export type ProviderTelemetry = {
   usage?: ProviderUsage;
   costUsd?: number;
+  /** Duration reported by the provider itself (Claude `duration_ms`). Never measured locally. */
   providerDurationMs?: number;
+  /** Wall-clock time measured by the adapter around the provider call; comparable across providers. */
+  wallClockMs?: number;
   providerSessionId?: string;
   formatRetries?: ProviderFormatRetries;
 };
@@ -371,6 +374,10 @@ export type RunAttempt = {
   prompt?: { sha256: string; bytes: number; retained: boolean };
   /** Suffix appended to the request prompt relative to attempt 0; absent for attempt 0. */
   promptDelta?: string;
+  /** Set only in the runs list response when promptDelta was shortened. */
+  promptDeltaTruncated?: boolean;
+  /** The provider response's `summary`, kept even when the proposal is rejected. */
+  responseSummary?: string;
   /** Diagnostics that caused this attempt (empty for the initial attempt). */
   trigger: Diagnostic[];
   /** Validation or QA issues found on this attempt's own output. */
@@ -378,6 +385,8 @@ export type RunAttempt = {
   proposedOperationCount?: number;
   /** Only for attempts whose proposal was not committed. */
   draftOperations?: Operation[];
+  /** True when the draft was dropped to keep the record within its size cap. */
+  draftOmitted?: boolean;
   outcome?: RunAttemptOutcome;
   telemetry?: ProviderTelemetry;
 };

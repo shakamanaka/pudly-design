@@ -154,10 +154,16 @@ export class CodexCliAdapter implements CodingAgent {
       }
       if (record.type === "thread.started") sessionId = reportedSessionId(record.thread_id);
       if (record.type === "turn.completed") {
-        reportedUsage = pickUsage(record.usage, {
+        const turn = pickUsage(record.usage, {
           input_tokens: "inputTokens", cached_input_tokens: "cachedInputTokens", cache_write_input_tokens: "cacheWriteInputTokens",
           output_tokens: "outputTokens", reasoning_output_tokens: "reasoningOutputTokens",
-        }) ?? reportedUsage;
+        });
+        // A run can finish several turns; each category is summed across the turns that reported it.
+        if (turn) {
+          const total: ProviderUsage = { ...reportedUsage };
+          for (const key of Object.keys(turn) as Array<keyof ProviderUsage>) total[key] = (total[key] ?? 0) + (turn[key] ?? 0);
+          reportedUsage = total;
+        }
       }
       if (record.type === "item.started" || record.type === "item.completed" || record.type === "turn.started") {
         push({ type: "progress", runId: request.runId, phase: "RUNNING", message: "Codex is preparing design operations." });
@@ -263,7 +269,7 @@ export class CodexCliAdapter implements CodingAgent {
       const telemetry = compactTelemetry({
         ...(reportedUsage ? { usage: reportedUsage } : {}),
         ...(sessionId ? { providerSessionId: sessionId } : {}),
-        ...(spawnedAt !== undefined ? { providerDurationMs: Date.now() - spawnedAt } : {}),
+        ...(spawnedAt !== undefined ? { wallClockMs: Date.now() - spawnedAt } : {}),
       });
       if (telemetry) yield { type: "telemetry", runId: request.runId, telemetry };
 
