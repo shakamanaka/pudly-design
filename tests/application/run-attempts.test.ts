@@ -3,6 +3,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { LocalAgentRunStore } from '../../src/adapters/persistence/local-run-store';
 import { LocalRunArtifactStore } from '../../src/adapters/persistence/local-run-artifacts';
 import { ProjectService } from '../../src/application/project-service';
 import type { RunArtifactStore } from '../../src/application/run-artifacts';
@@ -94,27 +95,88 @@ describe('run attempt records', () => {
     expect(acknowledged.timeline!.slice(1).every(entry => entry.attemptIndex === 0)).toBe(true);
   });
 
-  it('persists a validated structured review and rejects invalid ones without changing the run', async () => {
-    const agent = new StepAgent([request => ({ operations: pageProposal(request.documentFragment.page!.id) })]);
-    const { service } = await setup(agent);
-    const { runId } = await service.startRun('Build a simple puppy shop page', [], 0);
-    await waitFor(service, runId, ['RENDERING', 'FAILED']);
+  it('persists a valid structured review and drops invalid ones with a warning instead of blocking the acknowledgement', async () => {
     const bad = [
       { ...goodReview, viewports: [{ width: 500, issues: [] }] },
       { ...goodReview, viewports: [{ width: 375, issues: Array.from({ length: 21 }, () => ({ code: 'text-overflow', width: 375 })) }] },
       { ...goodReview, viewports: [{ width: 375, issues: [{ code: 'made-up', width: 375 }] }] },
       { ...goodReview, viewports: [{ width: 375, issues: [{ code: 'text-overlap', width: 375, nodeId: 'n'.repeat(201) }] }] },
-      { ...goodReview, durationMs: -1 }, { ...goodReview, extra: true },
+      { ...goodReview, durationMs: -1 }, { ...goodReview, extra: true }, 'not an object',
     ];
-    for (const review of bad) await expect(service.acknowledgeRender(runId, 1, true, undefined, review)).rejects.toMatchObject({ code: 'render.invalid_review' });
-    expect(service.getRun(runId).run.state).toBe('RENDERING');
-    expect(service.getRun(runId).run.renderReview).toBeUndefined();
+    for (const review of bad) {
+      const { service } = await setup(new StepAgent([request => ({ operations: pageProposal(request.documentFragment.page!.id) })]));
+      const { runId } = await service.startRun('Build a simple puppy shop page', [], 0);
+      await waitFor(service, runId, ['RENDERING', 'FAILED']);
+      const run = await service.acknowledgeRender(runId, 1, true, undefined, review);
+      expect(run.state).toBe('SUCCEEDED');
+      expect(run.renderReview).toBeUndefined();
+      expect(run.validationResults.map(issue => [issue.code, issue.severity])).toContainEqual(['render.review_invalid', 'warning']);
+    }
 
+    const { service } = await setup(new StepAgent([request => ({ operations: pageProposal(request.documentFragment.page!.id) })]));
+    const { runId } = await service.startRun('Build a simple puppy shop page', [], 0);
+    await waitFor(service, runId, ['RENDERING', 'FAILED']);
     const failedReview = { ...goodReview, outcome: 'failed' as const, message: 'Text overflows at 375px.', viewports: [{ width: 375, issues: [{ code: 'text-overflow' as const, width: 375, nodeId: 'hero-heading' }] }, { width: 768, issues: [] }, { width: 1440, issues: [] }] };
     const run = await service.acknowledgeRender(runId, 1, false, 'Text overflows at 375px.', failedReview);
     expect(run.state).toBe('FAILED');
     expect(run.renderReview).toEqual(failedReview);
+    expect(run.validationResults.some(issue => issue.code.startsWith('render.review_'))).toBe(false);
     expect(run.committedRevision).toBe(1);
+  });
+
+  it('lets success win when the review outcome disagrees, and records a warning', async () => {
+    const passedButFailed = await setup(new StepAgent([request => ({ operations: pageProposal(request.documentFragment.page!.id) })]));
+    const first = (await passedButFailed.service.startRun('Build a simple puppy shop page', [], 0)).runId;
+    await waitFor(passedButFailed.service, first, ['RENDERING', 'FAILED']);
+    const failedReview = { ...goodReview, outcome: 'failed' as const };
+    const succeeded = await passedButFailed.service.acknowledgeRender(first, 1, true, undefined, failedReview);
+    expect(succeeded.state).toBe('SUCCEEDED');
+    expect(succeeded.renderReview?.outcome).toBe('passed');
+    expect(succeeded.validationResults.map(issue => issue.code)).toContain('render.review_inconsistent');
+
+    const failedButPassed = await setup(new StepAgent([request => ({ operations: pageProposal(request.documentFragment.page!.id) })]));
+    const second = (await failedButPassed.service.startRun('Build a simple puppy shop page', [], 0)).runId;
+    await waitFor(failedButPassed.service, second, ['RENDERING', 'FAILED']);
+    const failed = await failedButPassed.service.acknowledgeRender(second, 1, false, 'Overflow', goodReview);
+    expect(failed.state).toBe('FAILED');
+    expect(failed.renderReview?.outcome).toBe('failed');
+    expect(failed.validationResults.map(issue => issue.code)).toContain('render.review_inconsistent');
+  });
+
+  it('records the model reply summary on every attempt, including a rejected empty batch', async () => {
+    const empty = await setup(new StepAgent([{ operations: [], summary: 'I could not find anything to change in the selection.' }]));
+    const emptyRun = (await empty.service.startRun('Build a simple puppy shop page', [], 0)).runId;
+    await waitFor(empty.service, emptyRun, ['FAILED']);
+    const [rejected] = empty.service.getRun(emptyRun).run.attempts!;
+    expect(rejected).toMatchObject({ outcome: 'rejected', responseSummary: 'I could not find anything to change in the selection.', proposedOperationCount: 0 });
+    expect(empty.service.getRun(emptyRun).run.validationResults.map(issue => issue.code)).toContain('batch.empty');
+
+    const long = await setup(new StepAgent([request => ({ operations: pageProposal(request.documentFragment.page!.id), summary: 's'.repeat(6000) })]));
+    const longRun = (await long.service.startRun('Build a simple puppy shop page', [], 0)).runId;
+    await waitFor(long.service, longRun, ['RENDERING', 'FAILED']);
+    expect(long.service.getRun(longRun).run.state).toBe('RENDERING');
+    expect(long.service.getRun(longRun).run.attempts![0]!.responseSummary).toHaveLength(4000);
+  });
+
+  it('appends a terminal FAILED timeline entry when an interrupted run is recovered after a restart', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'pudly-recover-'));
+    roots.push(directory);
+    const runs = new LocalAgentRunStore(join(directory, 'runs'));
+    const persistence = new MemoryPersistence();
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const agent = new StepAgent([{ gate, operations: [] }]);
+    const first = await ProjectService.open(persistence, agent, runs);
+    await first.createProject('Recover');
+    const { runId } = await first.startRun('Build a simple puppy shop page', [], 0);
+    for (let tick = 0; tick < 500 && agent.requests.length < 1; tick += 1) await new Promise(resolve => setTimeout(resolve, 1));
+    const reopened = await ProjectService.open(persistence, new StepAgent([]), runs);
+    release();
+    const { run } = reopened.getRun(runId);
+    expect(run.state).toBe('FAILED');
+    expect(run.timeline!.at(-1)).toMatchObject({ state: 'FAILED', at: run.finishedAt, attemptIndex: 0 });
+    expect(run.attempts![0]).toMatchObject({ outcome: 'failed', finishedAt: run.finishedAt });
+    expect(run.validationResults.map(issue => issue.code)).toContain('run.interrupted');
   });
 
   it('marks the final attempt rejected with its draft when the repair is still incomplete, and keeps both attempts', async () => {

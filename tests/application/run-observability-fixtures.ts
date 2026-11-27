@@ -16,7 +16,7 @@ export class MemoryPersistence implements ProjectPersistence {
   }
 }
 
-export type Step = { operations?: Operation[]; throws?: Error; padPrompt?: number; telemetry?: ProviderTelemetry; gate?: Promise<void> };
+export type Step = { operations?: Operation[]; throws?: Error; padPrompt?: number; telemetry?: ProviderTelemetry; gate?: Promise<void>; summary?: string };
 /** Fixture adapter that behaves like a real one: reports its assembled prompt and telemetry before responding. */
 export class StepAgent implements CodingAgent {
   readonly requests: CodingAgentRequest[] = [];
@@ -34,7 +34,7 @@ export class StepAgent implements CodingAgent {
     if (step.telemetry) yield { type: 'telemetry', runId: request.runId, telemetry: step.telemetry };
     if (step.throws) throw step.throws;
     yield { type: 'progress', runId: request.runId, phase: 'RUNNING', message: 'fixture' };
-    yield { type: 'response', response: { operations: step.operations ?? [] } as CodingAgentResponse };
+    yield { type: 'response', response: { operations: step.operations ?? [], ...(step.summary !== undefined ? { summary: step.summary } : {}) } as CodingAgentResponse };
   }
   async cancel(runId: string): Promise<void> { this.cancelled.push(runId); }
   async getStatus(runId: string) { return { runId, state: 'RUNNING' as const }; }

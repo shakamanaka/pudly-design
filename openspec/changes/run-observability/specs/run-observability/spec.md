@@ -61,7 +61,7 @@ The browser geometry review SHALL report a structured result. It lists every det
 - **THEN** both issues are recorded with their width, code and node, and the run fails with the same readable message as before
 
 ### Requirement: Committed build replay
-Pudly SHALL replay a committed generation operation by operation. The replay starts from the document before the run and follows the committed authoring order. Each step SHALL be a validated document, and the last step SHALL equal the committed revision's document.
+Pudly SHALL replay a committed generation operation by operation. The replay starts from the document before the run and follows the committed authoring order. Each step SHALL be a validated document, and the last step SHALL equal the committed revision's document apart from the `revision` counter, which replay does not advance.
 
 #### Scenario: Replay from an empty page
 - **WHEN** the user replays a run that created a page on an empty document

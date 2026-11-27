@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from '../../src/adapters/providers/claude-code-adapter.js';
 import { parseClaudeTelemetry } from '../../src/adapters/providers/claude-telemetry.js';
+import { isValidProviderTelemetry } from '../../src/domain/run-record.js';
 import { MiniMaxAdapter } from '../../src/adapters/providers/minimax-adapter.js';
 import { CodexCliAdapter } from '../../src/adapters/codex/index';
 import type { CodingAgentEvent, CodingAgentRequest, ProviderTelemetry } from '../../src/domain/types.js';
@@ -65,10 +66,13 @@ describe('Claude Code telemetry', () => {
     const { adapter, stdinPath } = await claudeAdapter([toolUse('toolu_1'), toolResult('toolu_1', ACK), success()]);
     const { events, error } = await collect(adapter.execute(request(), new AbortController().signal));
     expect(error).toBeUndefined();
-    expect(telemetryOf(events)).toEqual({
+    const { wallClockMs, ...reported } = telemetryOf(events)!;
+    expect(reported).toEqual({
       usage: { inputTokens: 4, cachedInputTokens: 900, cacheWriteInputTokens: 120, outputTokens: 61, reasoningOutputTokens: 17 },
       costUsd: 0.0123, providerDurationMs: 4321, providerSessionId: 'session-abc',
     });
+    // Provider-reported and locally measured durations stay separate fields.
+    expect(wallClockMs).toBeGreaterThanOrEqual(0);
     const input = events.find(event => event.type === 'attempt-input');
     expect(input && input.type === 'attempt-input' ? input.prompt : undefined).toBe(await readFile(stdinPath, 'utf8'));
     expect(events.findIndex(event => event.type === 'attempt-input')).toBeLessThan(events.findIndex(event => event.type === 'telemetry'));
@@ -106,6 +110,33 @@ describe('Claude Code telemetry', () => {
     expect(telemetry?.usage?.outputTokens).toBe(61);
   });
 
+  const retriesOf = (lines: string[]) => parseClaudeTelemetry(lines.join('\n'))?.formatRetries;
+  it('derives retries structurally from StructuredOutput attempts, not from acknowledgement wording', () => {
+    // Success with a changed acknowledgement, or an empty one, is never a retry.
+    expect(retriesOf([toolUse('a'), toolResult('a', 'Done.'), success()])).toBeUndefined();
+    expect(retriesOf([toolUse('a'), toolResult('a', ''), success()])).toBeUndefined();
+    expect(retriesOf([toolUse('a'), toolResult('a', [{ type: 'text', text: ACK }]), success()])).toBeUndefined();
+    expect(retriesOf([toolUse('a'), toolResult('a', [], false), success()])).toBeUndefined();
+    // Two attempts then success: one retry, whose message is the rejection (even with new wording and no is_error).
+    expect(retriesOf([toolUse('a'), toolResult('a', [{ type: 'text', text: 'Rejected: schema mismatch' }]), toolUse('b'), toolResult('b', 'Accepted.'), success()])).toEqual({ count: 1, messages: ['Rejected: schema mismatch'] });
+    // is_error with empty content still counts as a rejection message.
+    expect(retriesOf([toolUse('a'), toolResult('a', '', true), toolUse('b'), toolResult('b', ACK), success()])).toEqual({ count: 1, messages: ['Structured output was rejected.'] });
+    // Exhaustion: retries equal the attempts; messages come from the is_error results.
+    const exhausted = JSON.stringify({ type: 'result', subtype: 'error_max_structured_output_retries', is_error: true });
+    expect(retriesOf([toolUse('a'), toolResult('a', 'bad one', true), toolUse('b'), toolResult('b', 'bad two', true), exhausted])).toEqual({ count: 2, messages: ['bad one', 'bad two'] });
+    // The same tool_use repeated in the stream is one attempt; other tools never count.
+    expect(retriesOf([toolUse('a'), toolUse('a'), toolResult('a', ACK), toolResult('other', 'x', true), success()])).toBeUndefined();
+  });
+
+  it('clamps the retry count and message list so validator bounds can never drop the telemetry', () => {
+    const lines = Array.from({ length: 12_000 }, (_, index) => toolUse(`t${index}`));
+    lines.push(JSON.stringify({ type: 'result', subtype: 'error_max_structured_output_retries', is_error: true, usage }));
+    const telemetry = parseClaudeTelemetry(lines.join('\n'));
+    expect(telemetry?.formatRetries?.count).toBe(10_000);
+    expect(telemetry?.usage?.outputTokens).toBe(61);
+    expect(isValidProviderTelemetry(telemetry)).toBe(true);
+  });
+
   it('never fabricates metrics: absent, negative or non-numeric values are dropped', () => {
     expect(parseClaudeTelemetry(JSON.stringify({ type: 'result', subtype: 'success', is_error: false }))).toBeUndefined();
     expect(parseClaudeTelemetry('not json\n{"type":"result","total_cost_usd":-1,"duration_ms":"fast","usage":{"input_tokens":-3,"output_tokens":9}}')).toEqual({ usage: { outputTokens: 9 } });
@@ -128,15 +159,24 @@ describe('Codex telemetry', () => {
     expect(telemetry?.usage).toEqual({ inputTokens: 1200, cachedInputTokens: 800, cacheWriteInputTokens: 50, outputTokens: 300, reasoningOutputTokens: 120 });
     expect(telemetry?.costUsd).toBeUndefined();
     expect(telemetry?.providerSessionId).toBe('fixture-thread');
-    expect(telemetry?.providerDurationMs).toBeGreaterThanOrEqual(0);
+    // Codex reports no duration: only the locally measured wall clock exists.
+    expect(telemetry?.providerDurationMs).toBeUndefined();
+    expect(telemetry?.wallClockMs).toBeGreaterThanOrEqual(0);
     const input = events.find(event => event.type === 'attempt-input');
     expect(input && input.type === 'attempt-input' ? input.prompt : '').toContain('__fixture_usage__');
+  });
+
+  it('sums usage across several turn.completed lines', async () => {
+    const { events } = await collect((await codexAdapter()).execute(request('__fixture_two_turns__'), new AbortController().signal));
+    expect(telemetryOf(events)?.usage).toEqual({ inputTokens: 150, outputTokens: 15, reasoningOutputTokens: 2 });
   });
 
   it('reports no usage when turn.completed omits it, and drops invalid values', async () => {
     const adapter = await codexAdapter();
     const missing = telemetryOf((await collect(adapter.execute({ ...request('plain'), runId: 'run-a' }, new AbortController().signal))).events);
     expect(missing?.usage).toBeUndefined();
+    expect(missing).toBeDefined();
+    expect(missing?.wallClockMs).toBeGreaterThanOrEqual(0);
     const partial = telemetryOf((await collect(adapter.execute({ ...request('__fixture_bad_usage__'), runId: 'run-b' }, new AbortController().signal))).events);
     expect(partial?.usage).toEqual({ outputTokens: 7 });
   });
@@ -155,6 +195,9 @@ describe('MiniMax telemetry', () => {
 
   it('emits no usage when the response has none', async () => {
     const { events } = await collect(adapter(body({})).execute(request(), new AbortController().signal));
-    expect(telemetryOf(events)?.usage).toBeUndefined();
+    const telemetry = telemetryOf(events);
+    expect(telemetry?.usage).toBeUndefined();
+    expect(telemetry?.providerDurationMs).toBeUndefined();
+    expect(telemetry?.wallClockMs).toBeGreaterThanOrEqual(0);
   });
 });

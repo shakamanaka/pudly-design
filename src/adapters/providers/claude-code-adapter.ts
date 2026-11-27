@@ -52,6 +52,7 @@ export class ClaudeCodeAdapter implements CodingAgent {
       if (this.options.authSource === 'anthropic-api-key') args.push('--bare');
       const workingDirectory = await mkdtemp(join(this.options.tempRoot ?? tmpdir(), 'codex-design-claude-'));
       let stdout: CliTransportResult | null;
+      const startedMs = Date.now();
       yield { type: 'attempt-input', runId: request.runId, prompt };
       try {
         stdout = await runCliTransport({ executable: this.options.executable, args, prompt, env: claudeEnvironment(this.options.authSource, this.options.credential), cwd: workingDirectory, signal, handle: run, options: { ...this.options, timeoutMs: designGenerationTimeout(request, this.options.timeoutMs), allowNonzeroExit: true } });
@@ -59,7 +60,7 @@ export class ClaudeCodeAdapter implements CodingAgent {
       if (run.cancelRequested || signal.aborted || stdout === null) { run.state = 'CANCELLED'; run.finishedAt = new Date().toISOString(); yield lifecycleEvents(request.runId, 'CANCELLED'); return; }
       run.state = 'VALIDATING_OPERATIONS'; yield lifecycleEvents(request.runId, 'VALIDATING_OPERATIONS');
       // Telemetry is observational and is reported even when the attempt then fails.
-      const telemetry = parseClaudeTelemetry(stdout.stdout);
+      const telemetry = parseClaudeTelemetry(stdout.stdout, Date.now() - startedMs);
       if (telemetry) yield { type: 'telemetry', runId: request.runId, telemetry };
       const responseBody = this.responseBody(stdout.stdout, telemetry?.formatRetries?.count);
       if (stdout.exitCode !== 0) throw new ProviderAdapterError('Claude Code exited unsuccessfully without a recognized structured provider error.', 'provider.cli_failed');

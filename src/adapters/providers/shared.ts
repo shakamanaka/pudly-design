@@ -104,6 +104,7 @@ export function compactTelemetry(telemetry: ProviderTelemetry): ProviderTelemetr
   if (telemetry.usage && Object.keys(telemetry.usage).length > 0) result.usage = telemetry.usage;
   if (telemetry.costUsd !== undefined) result.costUsd = telemetry.costUsd;
   if (telemetry.providerDurationMs !== undefined) result.providerDurationMs = telemetry.providerDurationMs;
+  if (telemetry.wallClockMs !== undefined) result.wallClockMs = telemetry.wallClockMs;
   if (telemetry.providerSessionId !== undefined) result.providerSessionId = telemetry.providerSessionId;
   if (telemetry.formatRetries) result.formatRetries = telemetry.formatRetries;
   return Object.keys(result).length > 0 ? result : undefined;

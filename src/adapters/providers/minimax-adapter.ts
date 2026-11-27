@@ -76,7 +76,7 @@ export class MiniMaxAdapter implements CodingAgent {
       const reasoning = reportedNumber((envelope.usage as { completion_tokens_details?: { reasoning_tokens?: unknown } } | undefined)?.completion_tokens_details?.reasoning_tokens);
       const telemetry = compactTelemetry({
         ...(usage || cached !== undefined || reasoning !== undefined ? { usage: { ...usage, ...(cached !== undefined ? { cachedInputTokens: cached } : {}), ...(reasoning !== undefined ? { reasoningOutputTokens: reasoning } : {}) } } : {}),
-        providerDurationMs: Date.now() - requestedAt,
+        wallClockMs: Date.now() - requestedAt,
       });
       if (telemetry) yield { type: 'telemetry', runId: request.runId, telemetry };
       const content = envelope.choices?.[0]?.message?.content;
