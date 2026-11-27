@@ -99,8 +99,21 @@ const reviewOutcome = { passed: 'Passed', failed: 'Failed', error: 'Could not co
             <div v-if="attempt.telemetry?.providerDurationMs !== undefined">
               <dt>Provider time</dt><dd>{{ formatDuration(attempt.telemetry.providerDurationMs) }}</dd>
             </div>
-            <div><dt>Operations proposed</dt><dd>{{ formatCount(attempt.proposedOperationCount) }}</dd></div>
+            <div v-if="attempt.telemetry?.wallClockMs !== undefined">
+              <dt>Wall clock</dt><dd>{{ formatDuration(attempt.telemetry.wallClockMs) }}</dd>
+            </div>
+            <div><dt>Operations proposed</dt><dd>{{ formatCount(attempt.proposedOperationCount) }}<small v-if="attempt.draftOmitted"> · draft not kept (size limit)</small></dd></div>
           </dl>
+
+          <section
+            v-if="attempt.responseSummary"
+            aria-label="Model reply summary"
+          >
+            <h5>Model summary</h5>
+            <p class="response-summary">
+              {{ attempt.responseSummary }}
+            </p>
+          </section>
 
           <section aria-label="Phase timings">
             <h5>Phases</h5>
