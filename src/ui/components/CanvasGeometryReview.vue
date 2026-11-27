@@ -4,15 +4,11 @@ import type { DesignDocument, NodeId } from '../../domain/types';
 import { pageNodeIds } from '../rendering';
 import CanvasNode from './CanvasNode.vue';
 
-type GeometryIssue = {
-  code: 'text-overlap' | 'text-overflow' | 'horizontal-overflow';
-  width: number;
-  nodeId?: string;
-};
+import type { GeometryIssue, GeometryReviewResult } from '../geometry-review';
 
 const props = defineProps<{ document: DesignDocument; pageId: string }>();
 const emit = defineEmits<{
-  complete: [result: { issue?: GeometryIssue }];
+  complete: [result: GeometryReviewResult];
   error: [result: { message: string }];
 }>();
 
@@ -21,6 +17,7 @@ const viewports = [
   { width: 768, height: 1024 },
   { width: 1440, height: 900 },
 ] as const;
+const MAX_ISSUES_PER_VIEWPORT = 20;
 const MAX_TEXT_ELEMENTS = 500;
 const MAX_TEXT_RUNS = 8_000;
 const MAX_RECT_COMPARISONS = 100_000;
@@ -31,7 +28,7 @@ const noSelection: ReadonlySet<NodeId> = new Set();
 let cancelled = false;
 let finished = false;
 
-function finish(result: { issue?: GeometryIssue }) {
+function finish(result: GeometryReviewResult) {
   if (finished || cancelled) return;
   finished = true;
   emit('complete', result);
@@ -50,7 +47,7 @@ function overlaps(a: DOMRect, b: DOMRect) {
     && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
 }
 
-function inspect(width: number): GeometryIssue | undefined {
+function inspect(width: number): GeometryIssue[] {
   const board = artboard.value;
   if (!board) throw new Error('The geometry review artboard was not mounted.');
 
@@ -65,8 +62,15 @@ function inspect(width: number): GeometryIssue | undefined {
   }
 
   const textBoxes: TextBox[] = [];
+  const issues: GeometryIssue[] = [];
+  const seen = new Set<string>();
+  const report = (code: GeometryIssue['code'], nodeId?: string) => {
+    const key = `${code}:${nodeId ?? ''}`;
+    if (seen.has(key) || issues.length >= MAX_ISSUES_PER_VIEWPORT) return;
+    seen.add(key);
+    issues.push({ code, width, ...(nodeId ? { nodeId } : {}) });
+  };
   let textRuns = 0;
-  let textBeyondArtboardId: string | undefined;
   for (const element of textElements) {
     const nodeId = element.dataset.nodeId ?? element.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId;
     const text = element.querySelector<HTMLElement>('.canvas-node__text');
@@ -100,11 +104,10 @@ function inspect(width: number): GeometryIssue | undefined {
     // for horizontal painting bounds and collisions between separate text runs.
     if (textBox.top < box.top - 1 || textBox.bottom > box.bottom + 1
       || rects.some((rect) => rect.left < box.left - 1 || rect.right > box.right + 1)) {
-      return { code: 'text-overflow', width, nodeId };
+      report('text-overflow', nodeId);
     }
-    if (textBeyondArtboardId === undefined
-      && rects.some((rect) => rect.left < boardRect.left - 1 || rect.right > boardRect.right + 1)) {
-      textBeyondArtboardId = nodeId;
+    if (rects.some((rect) => rect.left < boardRect.left - 1 || rect.right > boardRect.right + 1)) {
+      report('horizontal-overflow', nodeId);
     }
     textBoxes.push({ nodeId, bounds, rects });
   }
@@ -121,16 +124,15 @@ function inspect(width: number): GeometryIssue | undefined {
           if (rectComparisons > MAX_RECT_COMPARISONS) {
             throw new Error('The geometry review exceeded its bounded overlap-check limit; review is incomplete.');
           }
-          if (overlaps(aRect, bRect)) return { code: 'text-overlap', width, nodeId: b.nodeId };
+          if (overlaps(aRect, bRect)) { report('text-overlap', b.nodeId); break; }
         }
+        if (seen.has(`text-overlap:${b.nodeId}`)) break;
       }
     }
   }
 
-  if (textBeyondArtboardId !== undefined || board.scrollWidth > board.clientWidth + 1) {
-    return { code: 'horizontal-overflow', width, ...(textBeyondArtboardId ? { nodeId: textBeyondArtboardId } : {}) };
-  }
-  return undefined;
+  if (board.scrollWidth > board.clientWidth + 1) report('horizontal-overflow');
+  return issues;
 }
 
 onMounted(async () => {
@@ -144,18 +146,23 @@ onMounted(async () => {
     return;
   }
 
+  const startedAt = new Date().toISOString();
+  const started = performance.now();
   try {
+    const results: GeometryReviewResult['viewports'] = [];
     for (const candidate of viewports) {
       viewport.value = candidate;
       await nextTick();
       // Reading layout forces the browser to resolve this one projection before moving on.
-      const issue = inspect(candidate.width);
-      if (issue) {
-        finish({ issue });
-        return;
-      }
+      results.push({ width: candidate.width, issues: inspect(candidate.width) });
     }
-    finish({});
+    // The readable message keeps the established precedence: first failing viewport, then overflow, overlap, artboard.
+    const priority = ['text-overflow', 'text-overlap', 'horizontal-overflow'] as const;
+    const failing = results.find((entry) => entry.issues.length > 0)?.issues;
+    const issue = failing
+      ? priority.map((code) => failing.find((item) => item.code === code)).find((item) => item !== undefined)
+      : undefined;
+    finish({ ...(issue ? { issue } : {}), startedAt, durationMs: Math.round(performance.now() - started), viewports: results });
   } catch (error) {
     fail(error instanceof Error ? error.message : 'The browser geometry review could not complete.');
   }

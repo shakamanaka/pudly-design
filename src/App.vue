@@ -9,14 +9,17 @@ import type {
   Operation,
   OperationBatch,
   PropertyMutation,
+  RenderReviewResult,
   SemanticStyle,
 } from './domain/types';
 import CanvasNode from './ui/components/CanvasNode.vue';
 import CanvasGeometryReview from './ui/components/CanvasGeometryReview.vue';
+import type { GeometryReviewResult } from './ui/geometry-review';
 import { inferDesignIntent } from './application/design-brief';
 import InspectorPanel from './ui/components/InspectorPanel.vue';
 import ProviderConnections from './ui/components/ProviderConnections.vue';
 import ProjectExplorer from './ui/components/ProjectExplorer.vue';
+import RunsPanel from './ui/components/RunsPanel.vue';
 import type { ProviderSelection } from './domain/providers';
 import LayerTreeNode from './ui/components/LayerTreeNode.vue';
 import { desktopPrototype, saveDesktopArtifact } from './ui/services/desktop-prototype';
@@ -61,11 +64,10 @@ let disposed = false;
 let canvasObserver: ResizeObserver | undefined;
 let autoFit = true;
 let renderFailure = '';
-type GeometryIssue = { code: 'text-overlap' | 'text-overflow' | 'horizontal-overflow'; width: number; nodeId?: string };
 const geometryReview = shallowRef<{
   document: DesignDocument;
   pageId: string;
-  finish: (message: string) => void;
+  finish: (message: string, result?: GeometryReviewResult) => void;
 } | null>(null);
 onErrorCaptured(() => {
   renderFailure = 'A canvas component failed while rendering the committed design.';
@@ -403,22 +405,33 @@ function showRunOutcome(run: AgentRunRecord, events: RunResponse['events'] = [])
 }
 
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
-function inspectRenderedPage(document: DesignDocument, pageId: string): Promise<string> {
+type PageReview = { message: string; review?: RenderReviewResult };
+function inspectRenderedPage(document: DesignDocument, pageId: string): Promise<PageReview> {
   return new Promise(resolve => {
-    const finish = (message: string) => {
+    const startedAt = new Date().toISOString();
+    const started = performance.now();
+    const finish = (message: string, result?: GeometryReviewResult) => {
       clearTimeout(deadline);
       if (geometryReview.value?.finish === finish) geometryReview.value = null;
-      resolve(message);
+      const review: RenderReviewResult = {
+        startedAt: result?.startedAt ?? startedAt,
+        durationMs: result?.durationMs ?? Math.round(performance.now() - started),
+        outcome: result ? (message ? 'failed' : 'passed') : 'error',
+        viewports: result?.viewports ?? [],
+        ...(message ? { message: message.slice(0, 2_000) } : {}),
+      };
+      resolve({ message, review });
     };
     const deadline = window.setTimeout(() => finish('Browser layout review did not finish in time.'), 8_000);
     geometryReview.value = { document, pageId, finish };
   });
 }
 
-function completeGeometryReview({ issue }: { issue?: GeometryIssue }) {
+function completeGeometryReview(result: GeometryReviewResult) {
+  const { issue } = result;
   const review = geometryReview.value;
   if (!review || !issue) {
-    review?.finish('');
+    review?.finish('', result);
     return;
   }
   const reasons = {
@@ -427,7 +440,7 @@ function completeGeometryReview({ issue }: { issue?: GeometryIssue }) {
     'horizontal-overflow': 'content extends beyond the artboard',
   };
   const layer = issue.nodeId ? review.document.nodes[issue.nodeId]?.name : undefined;
-  review.finish(`Browser layout review at ${issue.width}px: ${reasons[issue.code]}${layer ? ` near “${layer.slice(0, 80)}”` : ''}.`);
+  review.finish(`Browser layout review at ${issue.width}px: ${reasons[issue.code]}${layer ? ` near “${layer.slice(0, 80)}”` : ''}.`, result);
 }
 
 async function acknowledgeRendered(run: AgentRunRecord, events: RunResponse['events']) {
@@ -440,6 +453,7 @@ async function acknowledgeRendered(run: AgentRunRecord, events: RunResponse['eve
     await nextTick();
     const renderedRevision = refreshed?.document.revision;
     let failure = renderFailure;
+    let review: RenderReviewResult | undefined;
     const document = refreshed?.document;
     if (!document || document.id !== run.documentId || renderedRevision !== revision) {
       failure ||= `The project changed before revision ${revision} could be rendered.`;
@@ -447,9 +461,13 @@ async function acknowledgeRendered(run: AgentRunRecord, events: RunResponse['eve
       prompt: run.userRequest, selectedNodeIds: run.selectedNodeIds, documentFragment: run.documentFragment,
     }) === 'page') {
       const reviewPageId = run.documentFragment.page?.id ?? document.pageOrder[0];
-      failure = reviewPageId && document.pages[reviewPageId]
-        ? await inspectRenderedPage(document, reviewPageId)
-        : 'Browser layout review could not find the generated page.';
+      if (reviewPageId && document.pages[reviewPageId]) {
+        const inspected = await inspectRenderedPage(document, reviewPageId);
+        failure = inspected.message;
+        review = inspected.review;
+      } else {
+        failure = 'Browser layout review could not find the generated page.';
+      }
       failure ||= renderFailure;
       const currentDocument = project.value?.document;
       if (currentDocument?.id !== document.id || currentDocument.revision !== revision) {
@@ -457,7 +475,7 @@ async function acknowledgeRendered(run: AgentRunRecord, events: RunResponse['eve
       }
     }
     if (disposed) return;
-    await localApi.acknowledgeRendered(run.id, { revision, success: !failure, ...(failure ? { message: failure } : {}) });
+    await localApi.acknowledgeRendered(run.id, { revision, success: !failure, ...(failure ? { message: failure } : {}), ...(review ? { review } : {}) });
     acknowledgedRuns.add(run.id);
   } catch (error) {
     actionError.value = `The committed revision ${revision} could not be confirmed by the renderer: ${friendlyError(error)}`;
@@ -666,6 +684,7 @@ watch(() => documentModel.value?.id, (id) => {
           @opened="onProjectOpened"
           @deleted="onProjectDeleted"
         />
+        <RunsPanel :document="documentModel" />
         <div
           v-if="canExport('native') || canExport('vue') || canExport('figma')"
           class="export-menu"

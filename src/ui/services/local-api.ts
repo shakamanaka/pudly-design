@@ -5,6 +5,8 @@ import type {
   DesignDocument,
   OperationBatch,
   PersistedProjectEnvelope,
+  RenderReviewResult,
+  Operation,
   RunEvent,
 } from '../../domain/types';
 
@@ -39,6 +41,8 @@ export type ExportResponse = {
   diagnostics: Array<{ code: string; message: string; severity: string }>;
 };
 export type CreateProjectResponse = ProjectResponse & { project: PersistedProjectEnvelope };
+
+export type ReplayResponse = { baseDocument: DesignDocument; operations: Operation[]; committedRevision: number };
 
 export class LocalApiError extends Error {
   readonly status: number;
@@ -81,6 +85,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   const body: unknown = await response.json().catch(() => null);
   return readResponse<T>(response.ok, response.status, body);
+}
+
+async function requestText(path: string): Promise<string> {
+  if (desktopPrototype) {
+    const { status, body } = await requestDesktop(path).catch(() => {
+      throw new LocalApiError('The desktop design service could not be reached.', 0, 'network.unavailable');
+    });
+    if (typeof body === 'string') return body;
+    return readResponse<string>(status >= 200 && status < 300, status, body);
+  }
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`);
+  } catch {
+    throw new LocalApiError('The local design service could not be reached.', 0, 'network.unavailable');
+  }
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
+    return readResponse<string>(false, response.status, body);
+  }
+  return response.text();
 }
 
 function readResponse<T>(ok: boolean, status: number, body: unknown): T {
@@ -126,8 +151,13 @@ export const localApi = {
     request<RunResponse>(`/runs/${encodeURIComponent(runId)}`),
   cancelRun: (runId: string) =>
     request<{ run: AgentRunRecord }>(`/runs/${encodeURIComponent(runId)}/cancel`, json({})),
-  acknowledgeRendered: (runId: string, input: { revision: number; success: boolean; message?: string }) =>
+  acknowledgeRendered: (runId: string, input: { revision: number; success: boolean; message?: string; review?: RenderReviewResult }) =>
     request<{ run: AgentRunRecord }>(`/runs/${encodeURIComponent(runId)}/rendered`, json(input)),
+  getAttemptPrompt: async (runId: string, attempt: number): Promise<string> => {
+    const text = await requestText(`/runs/${encodeURIComponent(runId)}/attempts/${attempt}/prompt`);
+    return text;
+  },
+  getReplay: (runId: string) => request<ReplayResponse>(`/runs/${encodeURIComponent(runId)}/replay`),
   history: (action: 'undo' | 'redo', expectedRevision: number) =>
     request<ProjectResponse>(`/history/${action}`, json({ expectedRevision })),
   createSnapshot: (input: SnapshotRequest) => request<ProjectResponse>('/snapshots', json(input)),

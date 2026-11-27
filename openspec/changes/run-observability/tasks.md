@@ -13,9 +13,9 @@
 - [x] 2.2 `BuildReplayPlayer.vue`: read-only canvas, play/pause/step/scrub/speed/viewport, honest labelling and reduced motion. Component tests.
 
 ## 3. Integration UI (package C)
-- [ ] 3.1 The geometry review returns all bounded issues per viewport and its duration. App sends the structured review.
-- [ ] 3.2 Runs panel and attempt timeline with metrics, Flagged section, prompt disclosure and delta, render review, and a replay entry point.
-- [ ] 3.3 Browser tests: keyboard access, no overflow at 375 px, and replay ending on the committed document.
+- [x] 3.1 The geometry review returns all bounded issues per viewport and its duration. App sends the structured review.
+- [x] 3.2 Runs panel and attempt timeline with metrics, Flagged section, prompt disclosure and delta, render review, and a replay entry point.
+- [x] 3.3 Browser tests: keyboard access, no overflow at 375 px, and replay ending on the committed document.
 
 ## 4. Acceptance
 - [ ] 4.1 Independent QA review of packages A–C, plus a visual evidence gallery at web/tablet/mobile × light/dark.

@@ -57,7 +57,7 @@ async function recoverAndAcknowledge(page: Page, project: PersistedProjectEnvelo
     userRequest, selectedNodeIds: [], resolvedContext: [], operationCapabilities: [],
     state: 'RENDERING', startedAt: new Date().toISOString(), validationResults: [], qaResults: [], documentFragment: fragment,
   };
-  let acknowledgement: { revision: number; success: boolean; message?: string } | undefined;
+  let acknowledgement: { revision: number; success: boolean; message?: string; review?: { outcome: string; durationMs: number; viewports: { width: number; issues: { code: string; width: number }[] }[] } } | undefined;
   await page.route('**/api/runs', async route => {
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ runs: [run] }) });
   });
@@ -123,6 +123,9 @@ test('browser layout review rejects clipped text, overlapping text, and horizont
     expect(result.revision).toBe(saved.document.revision);
     expect(result.success).toBe(false);
     expect(result.message).toMatch(fixture.expected);
+    expect(result.review).toMatchObject({ outcome: 'failed', durationMs: expect.any(Number) });
+    expect(result.review!.viewports.map(viewport => viewport.width)).toEqual([375, 768, 1440]);
+    expect(result.review!.viewports.some(viewport => viewport.issues.length > 0)).toBe(true);
     await expect(page.locator('.message-banner')).toContainText(`Revision ${result.revision} was saved. ${result.message}`);
     await expectProjectPreserved(page, saved);
     await page.unrouteAll({ behavior: 'wait' });
