@@ -25,3 +25,11 @@ Errors return { error: { code: string, message: string, diagnostics?: Diagnostic
 The application service owns the current project envelope, per-document promise sequencer, run registry and all mutation/history/persistence flows. Its public API follows endpoint behavior above. Domain apply is pure; service builds history and ledger then calls saveAtomically before publishing new state. No UI-specific direct document mutation and no process-specific imports in the domain. Persistence is a local-filesystem adapter with UUID-only filenames, integrity checksum, exclusive lock or single-process ownership, temp-file write/fsync and atomic rename. On failure preserve both old in-memory and durable envelopes.
 
 Implementation owners must message the coordinator before changing these endpoints or shared shapes. Unsupported milestone features remain explicitly unavailable and unchecked in OpenSpec.
+
+## Run observability (read endpoints and acknowledgement review)
+
+- GET /api/runs → { runs }. Each run lists `attempts`, `timeline` and `renderReview` when present (records written before run observability omit them). `draftOperations` of attempts are omitted from this list; GET /api/runs/:id returns them.
+- GET /api/runs/:id/attempts/:n/prompt → `text/plain; charset=utf-8`, the exact bytes sent to the provider for attempt `n`; they match the attempt's `prompt.sha256` and `prompt.bytes`. 404 `prompt.unavailable` when the run or attempt is unknown, or the prompt was not retained (over 1 MiB, unsaveable, or pruned).
+- GET /api/runs/:id/replay → { baseDocument, operations, committedRevision }. `baseDocument` is the `snapshotBefore` history snapshot and `operations` is the committed list in authoring order. 409 `replay.unavailable` with a readable message when the run committed nothing or the snapshot is no longer retained.
+- POST /api/runs/:id/rendered { revision, success, message?, review? }. `review` is `{ startedAt, durationMs, outcome: 'passed'|'failed'|'error', viewports: [{ width: 375|768|1440, issues: [{ code: 'text-overlap'|'text-overflow'|'horizontal-overflow', width, nodeId? }] }], message? }` with at most 20 issues per viewport. An invalid review returns 400 `render.invalid_review` and leaves the run in RENDERING. Clients that omit `review` keep working.
+- All GET routes follow the loopback host and origin policy of the other endpoints.

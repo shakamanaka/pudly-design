@@ -26,7 +26,7 @@ const EXTENSION_TYPES: Record<string, string> = {
 export type LocalApiService = Pick<ProjectService,
   "getProject" | "getCapabilities" | "createProject" | "apply" | "startRun" | "getRun" | "listRuns" |
   "cancelRun" | "acknowledgeRender" | "undo" | "redo" | "snapshot" | "restore" | "export"
-> & Partial<Pick<ProjectService, "listProjects" | "previewProject" | "openProject" | "removeProject">>;
+> & Partial<Pick<ProjectService, "listProjects" | "previewProject" | "openProject" | "removeProject" | "getRunPrompt" | "getRunReplay">>;
 
 export type RouterOptions = { staticDirectory?: string; maxBodyBytes?: number; providers?: ProviderConnectionService; port?: number };
 
@@ -35,6 +35,18 @@ function sendJson(response: ServerResponse, status: number, value: unknown): voi
   response.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "content-length": Buffer.byteLength(body),
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+  });
+  response.end(body);
+}
+
+function sendText(response: ServerResponse, status: number, text: string): void {
+  const body = Buffer.from(text, "utf8");
+  response.writeHead(status, {
+    "content-type": "text/plain; charset=utf-8",
+    "content-length": body.byteLength,
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
@@ -153,6 +165,9 @@ function applicationError(error: unknown): { status: number; body: unknown } {
     code === "project.missing" ? 404 :
     code === "project.invalid-id" || code === "project.unsafe-entry" ? 400 :
     code === "project.library_unavailable" ? 503 :
+    code === "replay.unavailable" ? 409 :
+    code === "prompt.unavailable" ? 404 :
+    code === "render.invalid_review" ? 400 :
     code === "history.empty" || code === "export.unavailable" ? 422 :
     code === "run.missing" || code === "snapshot.missing" ? 404 : 422;
   return { status, body: { error: { code, message, ...(Array.isArray(value?.diagnostics) ? { diagnostics: value.diagnostics } : {}) } } };
@@ -242,7 +257,11 @@ export function createLocalApiHandler(service: LocalApiService, options: RouterO
           }
         }
         if (request.method === "GET" && pathname === "/api/runs") {
-          sendJson(response, 200, { runs: service.listRuns() }); return;
+          // Draft operations of uncommitted attempts can be large; they are served only by the single-run route.
+          const runs = service.listRuns().map((run) => run.attempts
+            ? { ...run, attempts: run.attempts.map((attempt) => { const summary = { ...attempt }; delete summary.draftOperations; return summary; }) }
+            : run);
+          sendJson(response, 200, { runs }); return;
         }
         if (request.method === "POST" && pathname === "/api/runs") {
           const body = assertObject(await readJson(request, bodyLimit), ["prompt", "selectedNodeIds", "expectedRevision", "pageId", "providerSelection"], ["prompt", "selectedNodeIds", "expectedRevision"]);
@@ -255,19 +274,28 @@ export function createLocalApiHandler(service: LocalApiService, options: RouterO
           const result = await service.startRun(body.prompt, body.selectedNodeIds as string[], expectedRevision(body), body.pageId as string | undefined, selection?.ok ? selection.value : undefined);
           sendJson(response, 202, result); return;
         }
-        const runMatch = /^\/api\/runs\/([A-Za-z0-9_-]{1,128})(?:\/(cancel|rendered))?$/.exec(pathname);
+        const promptMatch = /^\/api\/runs\/([A-Za-z0-9_-]{1,128})\/attempts\/(\d{1,2})\/prompt$/.exec(pathname);
+        if (promptMatch && request.method === "GET") {
+          if (!service.getRunPrompt) throw Object.assign(new Error("Prompt retrieval is unavailable."), { code: "prompt.unavailable" });
+          sendText(response, 200, await service.getRunPrompt(promptMatch[1]!, Number(promptMatch[2]))); return;
+        }
+        const runMatch = /^\/api\/runs\/([A-Za-z0-9_-]{1,128})(?:\/(cancel|rendered|replay))?$/.exec(pathname);
         if (runMatch && validId(runMatch[1]!)) {
           if (request.method === "GET" && !runMatch[2]) { sendJson(response, 200, service.getRun(runMatch[1]!)); return; }
+          if (request.method === "GET" && runMatch[2] === "replay") {
+            if (!service.getRunReplay) throw Object.assign(new Error("Replay is unavailable."), { code: "replay.unavailable" });
+            sendJson(response, 200, await service.getRunReplay(runMatch[1]!)); return;
+          }
           if (request.method === "POST" && runMatch[2] === "cancel") {
             assertObject(await readJson(request, bodyLimit), []);
             sendJson(response, 200, { run: await service.cancelRun(runMatch[1]!) }); return;
           }
           if (request.method === "POST" && runMatch[2] === "rendered") {
-            const body = assertObject(await readJson(request, bodyLimit), ["revision", "success", "message"], ["revision", "success"]);
-            if (!Number.isSafeInteger(body.revision) || typeof body.success !== "boolean" || (body.message !== undefined && typeof body.message !== "string")) {
+            const body = assertObject(await readJson(request, bodyLimit), ["revision", "success", "message", "review"], ["revision", "success"]);
+            if (!Number.isSafeInteger(body.revision) || typeof body.success !== "boolean" || (body.message !== undefined && typeof body.message !== "string") || (body.review !== undefined && !isRecord(body.review))) {
               throw Object.assign(new Error("Render acknowledgement fields are invalid."), { status: 400, code: "render.invalid_request" });
             }
-            const run = await service.acknowledgeRender(runMatch[1]!, body.revision as number, body.success, body.message as string | undefined);
+            const run = await service.acknowledgeRender(runMatch[1]!, body.revision as number, body.success, body.message as string | undefined, body.review);
             sendJson(response, 200, { run }); return;
           }
         }

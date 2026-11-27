@@ -2,11 +2,11 @@
 - [ ] 0.1 Make the server port configurable (`PUDLY_PORT`, e2e `PUDLY_E2E_PORT`), keeping the loopback origin policy. Remove the default Codex fallback agent, the Codex-named run diagnostics and the Codex-first connection defaults.
 
 ## 1. Telemetry and attempt records (package A)
-- [ ] 1.1 Domain types, run-record format version 2 with a bounded validator, and version 1 compatibility tests.
-- [ ] 1.2 `attempt-input` and `telemetry` events. Claude result, usage, cost, session and format-retry parsing; Codex `turn.completed` usage; MiniMax usage when present. Fixture tests, including Claude `error_max_structured_output_retries`.
-- [ ] 1.3 ProjectService attempt lifecycle, timeline, trigger and findings retention, prompt delta, and the `RunArtifactStore` with a local implementation, bounds and pruning.
-- [ ] 1.4 Structured `review` acknowledgement validation and `renderReview` persistence.
-- [ ] 1.5 Local API: runs list fields, the prompt route and the replay route. Contract document and integration tests.
+- [x] 1.1 Domain types, run-record format version 2 with a bounded validator, and version 1 compatibility tests.
+- [x] 1.2 `attempt-input` and `telemetry` events. Claude result, usage, cost, session and format-retry parsing; Codex `turn.completed` usage; MiniMax usage when present. Fixture tests, including Claude `error_max_structured_output_retries`.
+- [x] 1.3 ProjectService attempt lifecycle, timeline, trigger and findings retention, prompt delta, and the `RunArtifactStore` with a local implementation, bounds and pruning.
+- [x] 1.4 Structured `review` acknowledgement validation and `renderReview` persistence.
+- [x] 1.5 Local API: runs list fields, the prompt route and the replay route. Contract document and integration tests.
 
 ## 2. Replay engine (package B)
 - [ ] 2.1 `replaySteps` with per-step validation. The equivalence test against `applyBatch` covers an empty page, nested frames and vectors.

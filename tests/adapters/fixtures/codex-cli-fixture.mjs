@@ -68,4 +68,9 @@ if (prompt.includes("__fixture_hang__")) {
 } else {
   await writeFile(resultPath, JSON.stringify({ operations: [], summary: "fixture response" }));
 }
-process.stdout.write(JSON.stringify({ type: "turn.completed" }) + "\n");
+const usage = prompt.includes("__fixture_usage__")
+  ? { input_tokens: 1200, cached_input_tokens: 800, cache_write_input_tokens: 50, output_tokens: 300, reasoning_output_tokens: 120 }
+  : prompt.includes("__fixture_bad_usage__")
+    ? { input_tokens: -5, cached_input_tokens: "many", output_tokens: 7 }
+    : undefined;
+process.stdout.write(JSON.stringify({ type: "turn.completed", ...(usage ? { usage } : {}) }) + "\n");

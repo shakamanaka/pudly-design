@@ -2,12 +2,22 @@ import { validateProviderRunMetadata } from './providers.js';
 import { parseBatch } from './operations.js';
 import { validateComponents } from './component-validation.js';
 import { validateNode, validateToken, type TokenIndex } from './document-shapes.js';
-import type { AgentRunRecord, ContextReference, DesignDocumentFragment, Diagnostic, RunState, ValidationResult } from './types.js';
-import { addDiagnostic, hasOnlyKeys, inspectJsonGraph, isNonNegativeInteger, isRecord, safeSerializedSize, validationFailure, validationOk } from './validation-utils.js';
+import type { AgentRunRecord, ContextReference, DesignDocumentFragment, Diagnostic, ProviderTelemetry, RenderReviewResult, RunState, ValidationResult } from './types.js';
+import { addDiagnostic, hasOnlyKeys, inspectJsonGraph, isFiniteNumber, isNonNegativeInteger, isRecord, safeSerializedSize, validationFailure, validationOk } from './validation-utils.js';
 
 export const MAX_RUN_RECORD_BYTES = 8 * 1024 * 1024;
 const MAX_RUN_DIAGNOSTICS = 2_000;
 const MAX_RUN_OPERATIONS = 500;
+export const MAX_RUN_ATTEMPTS = 10;
+const MAX_ATTEMPT_PHASES = 64;
+const MAX_TIMELINE_ENTRIES = 500;
+export const MAX_PROMPT_DELTA_CHARS = 200_000;
+export const MAX_FORMAT_RETRY_MESSAGES = 10;
+export const MAX_FORMAT_RETRY_MESSAGE_CHARS = 500;
+export const MAX_ISSUES_PER_VIEWPORT = 20;
+export const RENDER_REVIEW_WIDTHS: readonly number[] = [375, 768, 1440];
+export const GEOMETRY_ISSUE_CODES: readonly string[] = ['text-overlap', 'text-overflow', 'horizontal-overflow'];
+const USAGE_KEYS = ['inputTokens', 'cachedInputTokens', 'cacheWriteInputTokens', 'outputTokens', 'reasoningOutputTokens'] as const;
 const RUN_STATES: readonly RunState[] = [
   'QUEUED', 'PLANNING', 'RUNNING', 'VALIDATING_OPERATIONS', 'APPLYING', 'RENDERING', 'QA', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'ROLLED_BACK',
 ];
@@ -100,6 +110,123 @@ function checkFragment(value: unknown, path: string, diagnostics: Diagnostic[]):
   validateComponents({ components: value.components, nodes: value.nodes, tokens: value.tokens }, diagnostics);
 }
 
+
+function nonNegativeNumber(value: unknown, path: string, diagnostics: Diagnostic[], max = Number.MAX_SAFE_INTEGER): void {
+  if (!isFiniteNumber(value) || value < 0 || value > max) addDiagnostic(diagnostics, 'run-record.number', `Expected a finite number from 0 to ${max}.`, path);
+}
+
+function timestampField(value: unknown, path: string, diagnostics: Diagnostic[]): void {
+  if (typeof value !== 'string' || value.length > 100 || Number.isNaN(Date.parse(value))) addDiagnostic(diagnostics, 'run-record.timestamp', 'Expected a valid timestamp.', path);
+}
+
+function checkTelemetry(value: unknown, path: string, diagnostics: Diagnostic[]): void {
+  if (!isRecord(value)) { addDiagnostic(diagnostics, 'run-record.telemetry-shape', 'Telemetry must be an object.', path); return; }
+  if (!hasOnlyKeys(value, ['usage', 'costUsd', 'providerDurationMs', 'providerSessionId', 'formatRetries'], path, diagnostics)) return;
+  if (value.usage !== undefined) {
+    if (!isRecord(value.usage)) addDiagnostic(diagnostics, 'run-record.usage-shape', 'Usage must be an object.', `${path}.usage`);
+    else if (hasOnlyKeys(value.usage, USAGE_KEYS, `${path}.usage`, diagnostics)) for (const key of USAGE_KEYS) if (value.usage[key] !== undefined) nonNegativeNumber(value.usage[key], `${path}.usage.${key}`, diagnostics);
+  }
+  if (value.costUsd !== undefined) nonNegativeNumber(value.costUsd, `${path}.costUsd`, diagnostics, 1_000_000);
+  if (value.providerDurationMs !== undefined) nonNegativeNumber(value.providerDurationMs, `${path}.providerDurationMs`, diagnostics, 86_400_000 * 7);
+  if (value.providerSessionId !== undefined) requiredString(value.providerSessionId, `${path}.providerSessionId`, diagnostics, 256);
+  if (value.formatRetries !== undefined) {
+    const retries = value.formatRetries;
+    if (!isRecord(retries)) { addDiagnostic(diagnostics, 'run-record.retries-shape', 'formatRetries must be an object.', `${path}.formatRetries`); return; }
+    if (!hasOnlyKeys(retries, ['count', 'messages'], `${path}.formatRetries`, diagnostics)) return;
+    if (!isNonNegativeInteger(retries.count) || retries.count > 10_000) addDiagnostic(diagnostics, 'run-record.retries-count', 'Retry count must be a bounded non-negative integer.', `${path}.formatRetries.count`);
+    if (!Array.isArray(retries.messages) || retries.messages.length > MAX_FORMAT_RETRY_MESSAGES) addDiagnostic(diagnostics, 'run-record.retries-messages', `At most ${MAX_FORMAT_RETRY_MESSAGES} retry messages are kept.`, `${path}.formatRetries.messages`);
+    else retries.messages.forEach((message, index) => { if (typeof message !== 'string' || message.length > MAX_FORMAT_RETRY_MESSAGE_CHARS) addDiagnostic(diagnostics, 'run-record.retries-message', `Retry messages must be strings of at most ${MAX_FORMAT_RETRY_MESSAGE_CHARS} characters.`, `${path}.formatRetries.messages[${index}]`); });
+  }
+}
+
+/** True when adapter-supplied telemetry satisfies the persisted bounds, so it can never make a record unsaveable. */
+export function isValidProviderTelemetry(value: unknown): value is ProviderTelemetry {
+  const diagnostics: Diagnostic[] = [];
+  checkTelemetry(value, '$.telemetry', diagnostics);
+  return diagnostics.length === 0;
+}
+
+function checkOperations(operations: unknown, path: string, record: Record<string, unknown>, id: unknown, diagnostics: Diagnostic[]): void {
+  if (!Array.isArray(operations) || operations.length === 0 || operations.length > MAX_RUN_OPERATIONS) { addDiagnostic(diagnostics, 'run-record.operations', `operations must contain 1 to ${MAX_RUN_OPERATIONS} operations.`, path); return; }
+  const parsed = parseBatch({
+    id, documentId: record.documentId, expectedRevision: record.baseRevision, source: 'agent', runId: record.id,
+    capabilitySet: record.operationCapabilities, operations,
+  });
+  if (!parsed.ok) diagnostics.push(...parsed.diagnostics.map(item => ({ ...item, path: item.path ? `${path}${item.path.slice('$.operations'.length)}` : path })));
+}
+
+function checkDiagnosticList(value: unknown, path: string, diagnostics: Diagnostic[]): void {
+  if (!Array.isArray(value) || value.length > MAX_RUN_DIAGNOSTICS) addDiagnostic(diagnostics, 'run-record.diagnostics', `Expected at most ${MAX_RUN_DIAGNOSTICS} diagnostics.`, path);
+  else value.forEach((item, index) => checkDiagnostic(item, `${path}[${index}]`, diagnostics));
+}
+
+function checkTransition(value: unknown, path: string, allowAttemptIndex: boolean, diagnostics: Diagnostic[]): void {
+  if (!isRecord(value)) { addDiagnostic(diagnostics, 'run-record.transition-shape', 'Transition must be an object.', path); return; }
+  if (!hasOnlyKeys(value, allowAttemptIndex ? ['state', 'at', 'attemptIndex'] : ['state', 'at'], path, diagnostics)) return;
+  if (!RUN_STATES.includes(value.state as RunState)) addDiagnostic(diagnostics, 'run-record.state', 'Transition state is invalid.', `${path}.state`);
+  timestampField(value.at, `${path}.at`, diagnostics);
+  if (value.attemptIndex !== undefined && (!isNonNegativeInteger(value.attemptIndex) || value.attemptIndex >= MAX_RUN_ATTEMPTS)) addDiagnostic(diagnostics, 'run-record.attempt-index', 'attemptIndex is out of range.', `${path}.attemptIndex`);
+}
+
+function checkAttempts(value: unknown, record: Record<string, unknown>, diagnostics: Diagnostic[]): void {
+  if (!Array.isArray(value) || value.length > MAX_RUN_ATTEMPTS) { addDiagnostic(diagnostics, 'run-record.attempts', `attempts must be an array of at most ${MAX_RUN_ATTEMPTS} entries.`, '$.attempts'); return; }
+  value.forEach((attempt, position) => {
+    const path = `$.attempts[${position}]`;
+    if (!isRecord(attempt)) { addDiagnostic(diagnostics, 'run-record.attempt-shape', 'Attempt must be an object.', path); return; }
+    if (!hasOnlyKeys(attempt, ['index', 'kind', 'startedAt', 'finishedAt', 'phases', 'prompt', 'promptDelta', 'trigger', 'findings', 'proposedOperationCount', 'draftOperations', 'outcome', 'telemetry'], path, diagnostics)) return;
+    if (attempt.index !== position) addDiagnostic(diagnostics, 'run-record.attempt-index', 'Attempt index must equal its position.', `${path}.index`);
+    if (!['initial', 'composition-repair'].includes(String(attempt.kind))) addDiagnostic(diagnostics, 'run-record.attempt-kind', 'Attempt kind is invalid.', `${path}.kind`);
+    timestampField(attempt.startedAt, `${path}.startedAt`, diagnostics);
+    if (attempt.finishedAt !== undefined) timestampField(attempt.finishedAt, `${path}.finishedAt`, diagnostics);
+    if (!Array.isArray(attempt.phases) || attempt.phases.length > MAX_ATTEMPT_PHASES) addDiagnostic(diagnostics, 'run-record.attempt-phases', `phases must be an array of at most ${MAX_ATTEMPT_PHASES} entries.`, `${path}.phases`);
+    else attempt.phases.forEach((phase, index) => checkTransition(phase, `${path}.phases[${index}]`, false, diagnostics));
+    if (attempt.prompt !== undefined) {
+      const prompt = attempt.prompt;
+      if (!isRecord(prompt)) addDiagnostic(diagnostics, 'run-record.prompt-shape', 'Prompt reference must be an object.', `${path}.prompt`);
+      else if (hasOnlyKeys(prompt, ['sha256', 'bytes', 'retained'], `${path}.prompt`, diagnostics)) {
+        if (typeof prompt.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(prompt.sha256)) addDiagnostic(diagnostics, 'run-record.prompt-hash', 'Prompt hash must be a lowercase SHA-256 hex digest.', `${path}.prompt.sha256`);
+        if (!isNonNegativeInteger(prompt.bytes) || prompt.bytes > 1024 * 1024 * 1024) addDiagnostic(diagnostics, 'run-record.prompt-bytes', 'Prompt byte count is invalid.', `${path}.prompt.bytes`);
+        if (typeof prompt.retained !== 'boolean') addDiagnostic(diagnostics, 'run-record.prompt-retained', 'Prompt retained flag must be a boolean.', `${path}.prompt.retained`);
+      }
+    }
+    if (attempt.promptDelta !== undefined && (typeof attempt.promptDelta !== 'string' || attempt.promptDelta.length > MAX_PROMPT_DELTA_CHARS)) addDiagnostic(diagnostics, 'run-record.prompt-delta', `promptDelta must be a string of at most ${MAX_PROMPT_DELTA_CHARS} characters.`, `${path}.promptDelta`);
+    checkDiagnosticList(attempt.trigger, `${path}.trigger`, diagnostics);
+    checkDiagnosticList(attempt.findings, `${path}.findings`, diagnostics);
+    if (attempt.proposedOperationCount !== undefined && (!isNonNegativeInteger(attempt.proposedOperationCount) || attempt.proposedOperationCount > 100_000)) addDiagnostic(diagnostics, 'run-record.attempt-operation-count', 'proposedOperationCount must be a bounded non-negative integer.', `${path}.proposedOperationCount`);
+    if (attempt.draftOperations !== undefined) checkOperations(attempt.draftOperations, `${path}.draftOperations`, record, `run-record-draft-${position}`, diagnostics);
+    if (attempt.outcome !== undefined && !['committed', 'repair-requested', 'rejected', 'failed', 'cancelled'].includes(String(attempt.outcome))) addDiagnostic(diagnostics, 'run-record.attempt-outcome', 'Attempt outcome is invalid.', `${path}.outcome`);
+    if (attempt.telemetry !== undefined) checkTelemetry(attempt.telemetry, `${path}.telemetry`, diagnostics);
+  });
+}
+
+/** Validates the structured browser geometry review a client reports for a committed revision. */
+export function validateRenderReview(value: unknown, path = '$.renderReview'): ValidationResult<RenderReviewResult> {
+  const diagnostics: Diagnostic[] = [];
+  if (!isRecord(value)) { addDiagnostic(diagnostics, 'run-record.review-shape', 'Render review must be an object.', path); return validationFailure(diagnostics); }
+  if (!hasOnlyKeys(value, ['startedAt', 'durationMs', 'outcome', 'viewports', 'message'], path, diagnostics)) return validationFailure(diagnostics);
+  timestampField(value.startedAt, `${path}.startedAt`, diagnostics);
+  nonNegativeNumber(value.durationMs, `${path}.durationMs`, diagnostics, 3_600_000);
+  if (!['passed', 'failed', 'error'].includes(String(value.outcome))) addDiagnostic(diagnostics, 'run-record.review-outcome', 'Review outcome is invalid.', `${path}.outcome`);
+  if (value.message !== undefined && (typeof value.message !== 'string' || value.message.length > 2_000)) addDiagnostic(diagnostics, 'run-record.review-message', 'Review message must be a string of at most 2,000 characters.', `${path}.message`);
+  if (!Array.isArray(value.viewports) || value.viewports.length > RENDER_REVIEW_WIDTHS.length) addDiagnostic(diagnostics, 'run-record.review-viewports', `Review lists at most ${RENDER_REVIEW_WIDTHS.length} viewports.`, `${path}.viewports`);
+  else value.viewports.forEach((viewport, index) => {
+    const vpath = `${path}.viewports[${index}]`;
+    if (!isRecord(viewport)) { addDiagnostic(diagnostics, 'run-record.review-viewport', 'Viewport must be an object.', vpath); return; }
+    if (!hasOnlyKeys(viewport, ['width', 'issues'], vpath, diagnostics)) return;
+    if (!RENDER_REVIEW_WIDTHS.includes(viewport.width as number)) addDiagnostic(diagnostics, 'run-record.review-width', `Viewport width must be one of ${RENDER_REVIEW_WIDTHS.join(', ')}.`, `${vpath}.width`);
+    if (!Array.isArray(viewport.issues) || viewport.issues.length > MAX_ISSUES_PER_VIEWPORT) { addDiagnostic(diagnostics, 'run-record.review-issues', `A viewport lists at most ${MAX_ISSUES_PER_VIEWPORT} issues.`, `${vpath}.issues`); return; }
+    viewport.issues.forEach((issue, issueIndex) => {
+      const ipath = `${vpath}.issues[${issueIndex}]`;
+      if (!isRecord(issue)) { addDiagnostic(diagnostics, 'run-record.review-issue', 'Issue must be an object.', ipath); return; }
+      if (!hasOnlyKeys(issue, ['code', 'width', 'nodeId'], ipath, diagnostics)) return;
+      if (!GEOMETRY_ISSUE_CODES.includes(String(issue.code))) addDiagnostic(diagnostics, 'run-record.review-code', 'Issue code is invalid.', `${ipath}.code`);
+      if (!RENDER_REVIEW_WIDTHS.includes(issue.width as number)) addDiagnostic(diagnostics, 'run-record.review-width', `Issue width must be one of ${RENDER_REVIEW_WIDTHS.join(', ')}.`, `${ipath}.width`);
+      if (issue.nodeId !== undefined) requiredString(issue.nodeId, `${ipath}.nodeId`, diagnostics, 200);
+    });
+  });
+  return diagnostics.length > 0 ? validationFailure(diagnostics) : validationOk(value as unknown as RenderReviewResult, diagnostics);
+}
+
 /** Strictly validates persisted run data before it enters the application. */
 export function validateAgentRunRecord(input: unknown): ValidationResult<AgentRunRecord> {
   const diagnostics = inspectJsonGraph(input, 1_000_000, 100);
@@ -109,7 +236,7 @@ export function validateAgentRunRecord(input: unknown): ValidationResult<AgentRu
     addDiagnostic(diagnostics, 'limit.run-record-bytes', `Run record exceeds ${MAX_RUN_RECORD_BYTES} serialized bytes.`, '$');
     return invalid(diagnostics);
   }
-  const keys = ['id', 'documentId', 'baseRevision', 'committedRevision', 'operations', 'userRequest', 'selectedNodeIds', 'resolvedContext', 'operationCapabilities', 'state', 'startedAt', 'finishedAt', 'batchId', 'validationResults', 'snapshotBefore', 'snapshotAfter', 'qaResults', 'designSystemContext', 'documentFragment', 'providerSelection'];
+  const keys = ['id', 'documentId', 'baseRevision', 'committedRevision', 'operations', 'userRequest', 'selectedNodeIds', 'resolvedContext', 'operationCapabilities', 'state', 'startedAt', 'finishedAt', 'batchId', 'validationResults', 'snapshotBefore', 'snapshotAfter', 'qaResults', 'designSystemContext', 'documentFragment', 'providerSelection', 'attempts', 'timeline', 'renderReview'];
   if (!isRecord(input)) { addDiagnostic(diagnostics, 'run-record.object', 'Run record must be an object.', '$'); return invalid(diagnostics); }
   if (!hasOnlyKeys(input, keys, '$', diagnostics)) return invalid(diagnostics);
   if (input.providerSelection !== undefined) {
@@ -137,16 +264,15 @@ export function validateAgentRunRecord(input: unknown): ValidationResult<AgentRu
     if (!Array.isArray(input[field]) || input[field].length > MAX_RUN_DIAGNOSTICS) addDiagnostic(diagnostics, 'run-record.diagnostics', `${field} must contain at most ${MAX_RUN_DIAGNOSTICS} diagnostics.`, `$.${field}`);
     else input[field].forEach((item, index) => checkDiagnostic(item, `$.${field}[${index}]`, diagnostics));
   }
-  if (input.operations !== undefined) {
-    if (!Array.isArray(input.operations) || input.operations.length === 0 || input.operations.length > MAX_RUN_OPERATIONS) addDiagnostic(diagnostics, 'run-record.operations', `operations must contain 1 to ${MAX_RUN_OPERATIONS} operations.`, '$.operations');
-    else {
-      const parsed = parseBatch({
-        id: input.batchId ?? 'run-record-validation', documentId: input.documentId,
-        expectedRevision: input.baseRevision, source: 'agent', runId: input.id,
-        capabilitySet: input.operationCapabilities, operations: input.operations,
-      });
-      if (!parsed.ok) diagnostics.push(...parsed.diagnostics.map(item => ({ ...item, path: item.path ? `$.operations${item.path.slice('$.operations'.length)}` : '$.operations' })));
-    }
+  if (input.operations !== undefined) checkOperations(input.operations, '$.operations', input, input.batchId ?? 'run-record-validation', diagnostics);
+  if (input.attempts !== undefined) checkAttempts(input.attempts, input, diagnostics);
+  if (input.timeline !== undefined) {
+    if (!Array.isArray(input.timeline) || input.timeline.length > MAX_TIMELINE_ENTRIES) addDiagnostic(diagnostics, 'run-record.timeline', `timeline must be an array of at most ${MAX_TIMELINE_ENTRIES} entries.`, '$.timeline');
+    else input.timeline.forEach((entry, index) => checkTransition(entry, `$.timeline[${index}]`, true, diagnostics));
+  }
+  if (input.renderReview !== undefined) {
+    const review = validateRenderReview(input.renderReview);
+    if (!review.ok) diagnostics.push(...review.diagnostics);
   }
   if (input.designSystemContext !== undefined) {
     if (!isRecord(input.designSystemContext)) { addDiagnostic(diagnostics, 'run-record.design-system-context', 'Design-system context must be an object.', '$.designSystemContext'); return invalid(diagnostics); }

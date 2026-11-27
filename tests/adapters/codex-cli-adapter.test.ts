@@ -2,7 +2,7 @@ import { access, chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { CodingAgentRequest, RunEvent } from "../../src/domain/types";
+import type { CodingAgentRequest, CodingAgentEvent as RunEvent } from "../../src/domain/types";
 import { CodexCliAdapter } from "../../src/adapters/codex";
 
 const fixture = join(process.cwd(), "tests", "adapters", "fixtures", "codex-cli-fixture.mjs");

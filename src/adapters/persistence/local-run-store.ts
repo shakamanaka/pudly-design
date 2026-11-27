@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { readdir } from 'node:fs/promises';
+import { readdir, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { lstat, mkdir, open, readFile, rename, unlink } from './persistence-fs.js';
 import { MAX_RUN_RECORD_BYTES, validateAgentRunRecord } from '../../domain/run-record.js';
 import type { AgentRunRecord, AgentRunStore } from '../../domain/types.js';
 
 const MAX_FILES = 200;
-const VERSION = 1;
+const VERSION = 2;
+const READABLE_VERSIONS: readonly number[] = [1, 2];
 const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'ROLLED_BACK']);
 
 export class RunStoreError extends Error {
@@ -45,7 +46,7 @@ export class LocalAgentRunStore implements AgentRunStore {
       let parsed: unknown;
       try { parsed = JSON.parse(await readFile(path, 'utf8')); }
       catch { throw new RunStoreError('run-store.corrupt', 'A run record is corrupt. The saved file was preserved.'); }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).some(key => !['formatVersion', 'record'].includes(key)) || (parsed as {formatVersion?: unknown}).formatVersion !== VERSION) throw new RunStoreError('run-store.version', 'A run record has an unsupported or invalid envelope.');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || Object.keys(parsed).some(key => !['formatVersion', 'record'].includes(key)) || !READABLE_VERSIONS.includes((parsed as {formatVersion?: number}).formatVersion as number)) throw new RunStoreError('run-store.version', 'A run record has an unsupported or invalid envelope.');
       const result = validateAgentRunRecord((parsed as {record?: unknown}).record);
       if (!result.ok || result.value.id.toLowerCase() !== name.slice(0, -5).toLowerCase()) throw new RunStoreError('run-store.invalid', result.ok ? 'Run record filename does not match its ID.' : result.diagnostics.map(item => item.message).join('; '));
       records.push(structuredClone(result.value));
@@ -72,6 +73,8 @@ export class LocalAgentRunStore implements AgentRunStore {
       const removable = records.filter(item => TERMINAL.has(item.state)).sort((a, b) => a.startedAt.localeCompare(b.startedAt))[0];
       if (!removable) throw new RunStoreError('run-store.capacity', 'Run store is full of active runs.');
       await unlink(join(this.directory, `${safeRunId(removable.id)}.json`));
+      // Prompt sidecars live beside the record and are pruned with it.
+      await rm(join(this.directory, safeRunId(removable.id).toLowerCase()), { recursive: true, force: true }).catch(() => undefined);
     }
     const destination = join(this.directory, `${id}.json`);
     const text = JSON.stringify({ formatVersion: VERSION, record });

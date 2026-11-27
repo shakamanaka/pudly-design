@@ -1,8 +1,8 @@
 import { designGenerationTimeout } from '../../application/design-brief.js';
 import { CodingAgentError } from '../../domain/agent-error.js';
-import type { AgentStatus, CodingAgent, CodingAgentRequest, Diagnostic, RunEvent, RunState } from '../../domain/types.js';
+import type { AgentStatus, CodingAgent, CodingAgentEvent, CodingAgentRequest, Diagnostic, RunState } from '../../domain/types.js';
 import type { ProviderEffort } from '../../domain/providers.js';
-import { lifecycleEvents, parseProviderJson, providerPrompt, resultEvents, ProviderAdapterError } from './shared.js';
+import { compactTelemetry, lifecycleEvents, parseProviderJson, pickUsage, providerPrompt, reportedNumber, resultEvents, ProviderAdapterError } from './shared.js';
 
 export type MiniMaxAdapterOptions = {
   model: string;
@@ -14,7 +14,7 @@ export type MiniMaxAdapterOptions = {
   fetcher?: typeof fetch;
 };
 type ActiveRun = { controller?: AbortController; state: RunState; startedAt: string; finishedAt?: string; cancelRequested: boolean; diagnostic?: Diagnostic };
-type MiniMaxResponse = { choices?: Array<{ message?: { content?: unknown } }> };
+type MiniMaxResponse = { choices?: Array<{ message?: { content?: unknown } }>; usage?: unknown };
 
 /** MiniMax's public OpenAI-compatible text endpoint; no model effort knob is assumed. */
 export class MiniMaxAdapter implements CodingAgent {
@@ -32,7 +32,7 @@ export class MiniMaxAdapter implements CodingAgent {
     this.options = { ...options, endpoint: options.endpoint ?? 'https://api.minimax.io/v1/chat/completions', timeoutMs, maxOutputBytes, fetcher: options.fetcher ?? fetch };
   }
 
-  async *execute(request: CodingAgentRequest, signal: AbortSignal): AsyncIterable<RunEvent | { type: 'response'; response: import('../../domain/types.js').CodingAgentResponse }> {
+  async *execute(request: CodingAgentRequest, signal: AbortSignal): AsyncIterable<CodingAgentEvent> {
     if (!request.runId || this.runs.has(request.runId)) throw new ProviderAdapterError('Run ID is missing or already active.', 'run.duplicate');
     const { prompt, capabilities, schema } = providerPrompt(request, 'MiniMax');
     const run: ActiveRun = { cancelRequested: signal.aborted, state: 'QUEUED', startedAt: new Date().toISOString() };
@@ -48,11 +48,14 @@ export class MiniMaxAdapter implements CodingAgent {
       run.state = 'RUNNING'; yield lifecycleEvents(request.runId, 'RUNNING');
       let response: Response;
       let raw: string;
+      const messageContent = `${prompt}\n\nThe required response schema is:\n${JSON.stringify(schema)}`;
+      yield { type: 'attempt-input', runId: request.runId, prompt: messageContent };
+      const requestedAt = Date.now();
       try {
         response = await this.options.fetcher(this.options.endpoint, {
           method: 'POST',
           headers: { authorization: `Bearer ${this.options.credential}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ model: this.options.model, messages: [{ role: 'user', content: `${prompt}\n\nThe required response schema is:\n${JSON.stringify(schema)}` }], response_format: { type: 'json_object' }, stream: false }),
+          body: JSON.stringify({ model: this.options.model, messages: [{ role: 'user', content: messageContent }], response_format: { type: 'json_object' }, stream: false }),
           signal: controller.signal,
         });
         raw = await readBoundedBody(response, this.options.maxOutputBytes);
@@ -68,6 +71,14 @@ export class MiniMaxAdapter implements CodingAgent {
       if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope) || 'error' in envelope) {
         throw new ProviderAdapterError('MiniMax returned an invalid response envelope.', 'protocol.response_missing');
       }
+      const usage = pickUsage(envelope.usage, { prompt_tokens: 'inputTokens', completion_tokens: 'outputTokens' });
+      const cached = reportedNumber((envelope.usage as { prompt_tokens_details?: { cached_tokens?: unknown } } | undefined)?.prompt_tokens_details?.cached_tokens);
+      const reasoning = reportedNumber((envelope.usage as { completion_tokens_details?: { reasoning_tokens?: unknown } } | undefined)?.completion_tokens_details?.reasoning_tokens);
+      const telemetry = compactTelemetry({
+        ...(usage || cached !== undefined || reasoning !== undefined ? { usage: { ...usage, ...(cached !== undefined ? { cachedInputTokens: cached } : {}), ...(reasoning !== undefined ? { reasoningOutputTokens: reasoning } : {}) } } : {}),
+        providerDurationMs: Date.now() - requestedAt,
+      });
+      if (telemetry) yield { type: 'telemetry', runId: request.runId, telemetry };
       const content = envelope.choices?.[0]?.message?.content;
       if (typeof content !== 'string') throw new ProviderAdapterError('MiniMax omitted its structured design response.', 'protocol.response_missing');
       run.state = 'VALIDATING_OPERATIONS'; yield lifecycleEvents(request.runId, 'VALIDATING_OPERATIONS');

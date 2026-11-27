@@ -3,7 +3,8 @@ import { CodingAgentError } from '../../domain/agent-error.js';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { AgentStatus, CodingAgent, CodingAgentRequest, Diagnostic, RunEvent, RunState } from '../../domain/types.js';
+import type { AgentStatus, CodingAgent, CodingAgentEvent, CodingAgentRequest, Diagnostic, RunState } from '../../domain/types.js';
+import { parseClaudeTelemetry } from './claude-telemetry.js';
 import type { ProviderEffort } from '../../domain/providers.js';
 import { killCliHandle, runCliTransport, type CliProcessHandle, type CliTransportOptions, type CliTransportResult } from './cli-transport.js';
 import { claudeEnvironment } from './claude-runtime.js';
@@ -33,7 +34,7 @@ export class ClaudeCodeAdapter implements CodingAgent {
     this.options = { ...options, executable: options.executable ?? 'claude' };
   }
 
-  async *execute(request: CodingAgentRequest, signal: AbortSignal): AsyncIterable<RunEvent | { type: 'response'; response: import('../../domain/types.js').CodingAgentResponse }> {
+  async *execute(request: CodingAgentRequest, signal: AbortSignal): AsyncIterable<CodingAgentEvent> {
     if (!request.runId || this.runs.has(request.runId)) throw new ProviderAdapterError('Run ID is missing or already active.', 'run.duplicate');
     const { prompt, capabilities, schema } = providerPrompt(request, 'Claude Code');
     const run: ActiveRun = { cancelRequested: signal.aborted, state: 'QUEUED', startedAt: new Date().toISOString() };
@@ -51,12 +52,16 @@ export class ClaudeCodeAdapter implements CodingAgent {
       if (this.options.authSource === 'anthropic-api-key') args.push('--bare');
       const workingDirectory = await mkdtemp(join(this.options.tempRoot ?? tmpdir(), 'codex-design-claude-'));
       let stdout: CliTransportResult | null;
+      yield { type: 'attempt-input', runId: request.runId, prompt };
       try {
         stdout = await runCliTransport({ executable: this.options.executable, args, prompt, env: claudeEnvironment(this.options.authSource, this.options.credential), cwd: workingDirectory, signal, handle: run, options: { ...this.options, timeoutMs: designGenerationTimeout(request, this.options.timeoutMs), allowNonzeroExit: true } });
       } finally { await rm(workingDirectory, { recursive: true, force: true }).catch(() => undefined); }
       if (run.cancelRequested || signal.aborted || stdout === null) { run.state = 'CANCELLED'; run.finishedAt = new Date().toISOString(); yield lifecycleEvents(request.runId, 'CANCELLED'); return; }
       run.state = 'VALIDATING_OPERATIONS'; yield lifecycleEvents(request.runId, 'VALIDATING_OPERATIONS');
-      const responseBody = this.responseBody(stdout.stdout);
+      // Telemetry is observational and is reported even when the attempt then fails.
+      const telemetry = parseClaudeTelemetry(stdout.stdout);
+      if (telemetry) yield { type: 'telemetry', runId: request.runId, telemetry };
+      const responseBody = this.responseBody(stdout.stdout, telemetry?.formatRetries?.count);
       if (stdout.exitCode !== 0) throw new ProviderAdapterError('Claude Code exited unsuccessfully without a recognized structured provider error.', 'provider.cli_failed');
       const response = parseProviderJson(responseBody, capabilities);
       for (const event of resultEvents(request.runId, response)) yield event;
@@ -81,7 +86,7 @@ export class ClaudeCodeAdapter implements CodingAgent {
     return { runId, state: run.state, startedAt: run.startedAt, ...(run.finishedAt ? { finishedAt: run.finishedAt } : {}) };
   }
 
-  private responseBody(stdout: string): string {
+  private responseBody(stdout: string, formatRetryCount?: number): string {
     let resultOutput: string | undefined;
     const lines = stdout.split(/\r?\n/);
     if (lines.at(-1) === '') lines.pop(); // A final newline is standard NDJSON framing.
@@ -91,9 +96,9 @@ export class ClaudeCodeAdapter implements CodingAgent {
       try { event = JSON.parse(line); } catch { throw new ProviderAdapterError('Claude Code returned a malformed stream event.', 'protocol.invalid_json'); }
       if (!isRecord(event) || typeof event.type !== 'string') throw new ProviderAdapterError('Claude Code returned an invalid stream event.', 'protocol.response_missing');
       if (resultOutput !== undefined) throw new ProviderAdapterError('Claude Code returned data after its final structured result.', 'protocol.response_missing');
-      if (event.type === 'error') throw claudeStructuredFailure(event);
+      if (event.type === 'error') throw claudeStructuredFailure(event, formatRetryCount);
       if (event.type === 'result') {
-        if (event.is_error === true || event.subtype !== 'success') throw claudeStructuredFailure(event);
+        if (event.is_error === true || event.subtype !== 'success') throw claudeStructuredFailure(event, formatRetryCount);
         if (event.is_error !== false || !isRecord(event.structured_output)) throw new ProviderAdapterError('Claude Code omitted its structured design response.', 'protocol.response_missing');
         resultOutput = JSON.stringify(event.structured_output);
         continue;
@@ -114,7 +119,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
 }
 
-function claudeStructuredFailure(record: Record<string, unknown>): ProviderAdapterError {
+function claudeStructuredFailure(record: Record<string, unknown>, formatRetryCount?: number): ProviderAdapterError {
   const nested = record.error && typeof record.error === 'object' && !Array.isArray(record.error)
     ? record.error as Record<string, unknown> : record;
   // Claude's result envelope can report account usage exhaustion while keeping
@@ -127,7 +132,12 @@ function claudeStructuredFailure(record: Record<string, unknown>): ProviderAdapt
   if (type === 'authentication_error') return new ProviderAdapterError('Claude rejected this connection. Reconnect it and try again.', 'provider.authentication');
   if (type === 'billing_error') return new ProviderAdapterError('Claude reported a billing or quota problem for this connection.', 'provider.quota');
   if (type === 'rate_limit_error') return new ProviderAdapterError('Claude is rate limiting this connection. Try again later.', 'provider.rate_limit');
-  if (record.subtype === 'error_max_structured_output_retries') return new ProviderAdapterError('Claude could not produce valid structured design operations after its bounded format retries. No design was applied.', 'protocol.invalid_response');
+  if (record.subtype === 'error_max_structured_output_retries') {
+    const retries = formatRetryCount !== undefined && formatRetryCount > 0
+      ? `Claude Code exhausted ${formatRetryCount} structured-output format ${formatRetryCount === 1 ? 'retry' : 'retries'}`
+      : 'Claude Code exhausted its bounded structured-output format retries';
+    return new ProviderAdapterError(`${retries} without producing valid structured design operations. No design was applied.`, 'protocol.invalid_response');
+  }
   if (record.subtype === 'error_max_turns') return new ProviderAdapterError('Claude stopped after reaching its configured turn limit.', 'provider.execution_limit');
   return new ProviderAdapterError('Claude Code reported a structured execution error.', 'provider.cli_failed');
 }

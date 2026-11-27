@@ -8,7 +8,7 @@ import { MiniMaxAdapter } from '../../src/adapters/providers/minimax-adapter.js'
 import type { SecretStore } from '../../src/adapters/providers/secret-store.js';
 import { validateProviderRunMetadata, validateProviderSelection } from '../../src/domain/providers.js';
 import { CodingAgentError } from '../../src/domain/agent-error.js';
-import type { AgentStatus, CodingAgent, CodingAgentRequest, RunEvent } from '../../src/domain/types.js';
+import type { AgentStatus, CodingAgent, CodingAgentRequest, CodingAgentEvent as RunEvent } from '../../src/domain/types.js';
 
 const roots: string[] = [];
 const SECRET = 'provider-secret-sentinel-7d2';
