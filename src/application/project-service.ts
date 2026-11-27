@@ -1,14 +1,17 @@
 import { assessPageComposition } from './design-quality';
 import type { ProviderConnectionService, ProviderSelection } from '../domain/providers';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   applyBatch, createDocument, DEFAULT_OPERATION_CAPABILITIES, parseBatch, validateDocument, validateDesignSystem, DEFAULT_DESIGN_SYSTEM_POLICY,
 } from '../domain/index';
 import { CodingAgentError } from '../domain/agent-error';
+import { validateRenderReview } from '../domain/index';
+import { isValidProviderTelemetry, MAX_PROMPT_DELTA_CHARS } from '../domain/run-record';
 import type {
   AgentRunRecord, AgentRunStore, ApplyResult, CodingAgent, DesignDocument, DesignExporter, DesignPersistence, Diagnostic,
-  ExportResult, PersistedProjectEnvelope, RunEvent, RunState, SnapshotRecord,
+  ExportResult, Operation, PersistedProjectEnvelope, RenderReviewResult, RunAttempt, RunAttemptKind, RunAttemptOutcome, RunEvent, RunState, SnapshotRecord,
 } from '../domain/index';
+import { MAX_PROMPT_ARTIFACT_BYTES, type RunArtifactStore } from './run-artifacts';
 import { sealEnvelope } from './integrity';
 import { buildContext, collectSubtree } from './context';
 import type { ProjectLibrary, ProjectSummary } from './project-library';
@@ -43,10 +46,10 @@ export class ProjectService implements ProjectLibrary {
   private readonly runs = new Map<string, ManagedRun>();
   private readonly exporters = new Map<ExportResult['target'], DesignExporter>();
 
-  private constructor(private readonly persistence: ProjectPersistence, private readonly agent: CodingAgent, private readonly runStore: AgentRunStore, private readonly providers?: ProviderConnectionService) {}
+  private constructor(private readonly persistence: ProjectPersistence, private readonly agent: CodingAgent, private readonly runStore: AgentRunStore, private readonly providers?: ProviderConnectionService, private readonly artifacts?: RunArtifactStore) {}
 
-  static async open(persistence: ProjectPersistence, agent: CodingAgent, runStore: AgentRunStore = new MemoryRunStore(), providers?: ProviderConnectionService): Promise<ProjectService> {
-    const service = new ProjectService(persistence, agent, runStore, providers);
+  static async open(persistence: ProjectPersistence, agent: CodingAgent, runStore: AgentRunStore = new MemoryRunStore(), providers?: ProviderConnectionService, artifacts?: RunArtifactStore): Promise<ProjectService> {
+    const service = new ProjectService(persistence, agent, runStore, providers, artifacts);
     try { service.current = await persistence.loadCurrent(); }
     catch { service.recoveryError = new ApplicationError('project.recovery', 'The saved project could not be reopened. Its file was preserved. Create a new project to continue, or repair the original saved file.'); }
     try {
@@ -58,6 +61,8 @@ export class ProjectService implements ProjectLibrary {
           const committedRevision = record.committedRevision ?? entry?.afterRevision ?? transition?.toRevision;
           record.state = 'FAILED';
           record.finishedAt = timestamp();
+          const openAttempt = record.attempts?.at(-1);
+          if (openAttempt && openAttempt.finishedAt === undefined) { openAttempt.outcome ??= 'failed'; openAttempt.finishedAt = record.finishedAt; }
           const issue = diagnostic('run.interrupted', 'This generation was interrupted by an application restart. It will not be rerun.');
           record.validationResults.push(issue);
           if (committedRevision !== undefined) record.committedRevision = committedRevision;
@@ -228,12 +233,13 @@ export class ProjectService implements ProjectLibrary {
       const resolved = selectionSnapshot && this.providers ? await this.providers.resolve(selectionSnapshot) : undefined;
       const id = randomUUID();
       const context = buildContext(project.document, id, prompt.trim(), selectedNodeIds, [...DEFAULT_OPERATION_CAPABILITIES], pageId);
-      const record: AgentRunRecord = { id, documentId: project.document.id, baseRevision: project.document.revision, userRequest: prompt.trim(), selectedNodeIds: [...selectedNodeIds], resolvedContext: context.resolvedContext, operationCapabilities: context.operationCapabilities, state: 'QUEUED', startedAt: timestamp(), validationResults: [], qaResults: [], designSystemContext: structuredClone(context.designSystemContext), documentFragment: structuredClone(context.documentFragment) };
+      const queuedAt = timestamp();
+      const record: AgentRunRecord = { id, documentId: project.document.id, baseRevision: project.document.revision, userRequest: prompt.trim(), selectedNodeIds: [...selectedNodeIds], resolvedContext: context.resolvedContext, operationCapabilities: context.operationCapabilities, state: 'QUEUED', startedAt: queuedAt, validationResults: [], qaResults: [], attempts: [], timeline: [{ state: 'QUEUED', at: queuedAt }], designSystemContext: structuredClone(context.designSystemContext), documentFragment: structuredClone(context.documentFragment) };
       if (resolved) record.providerSelection = structuredClone(resolved.metadata);
       const managed: ManagedRun = { agent: resolved?.agent ?? this.agent, record, events: [], abort: new AbortController() };
       await this.runStore.save(record);
       this.runs.set(id, managed);
-      managed.events.push({ type: 'state', runId: id, state: 'QUEUED', at: timestamp() });
+      managed.events.push({ type: 'state', runId: id, state: 'QUEUED', at: queuedAt });
       void this.execute(managed, context).catch(error => this.fail(managed, error));
       return { runId: id };
     });
@@ -266,10 +272,39 @@ export class ProjectService implements ProjectLibrary {
     return structuredClone(managed.record);
   }
 
-  async acknowledgeRender(id: string, revision: number, success: boolean, message?: string): Promise<AgentRunRecord> {
+  /** Exact prompt text sent to the provider for one attempt, or an error when it was not retained. */
+  async getRunPrompt(id: string, attemptIndex: number): Promise<string> {
+    const managed = this.requireRun(id);
+    const attempt = managed.record.attempts?.[attemptIndex];
+    const unavailable = new ApplicationError('prompt.unavailable', 'The prompt for this attempt was not retained.');
+    if (!attempt?.prompt?.retained || !this.artifacts) throw unavailable;
+    const text = await this.artifacts.loadPrompt(managed.record.id, attemptIndex);
+    if (text === null || createHash('sha256').update(text, 'utf8').digest('hex') !== attempt.prompt.sha256) throw unavailable;
+    return text;
+  }
+
+  /** Base document and committed operations, for replaying the build step by step. */
+  async getRunReplay(id: string): Promise<{ baseDocument: DesignDocument; operations: Operation[]; committedRevision: number }> {
+    const { record } = this.requireRun(id);
+    if (record.committedRevision === undefined || !record.operations?.length || !record.snapshotBefore) throw new ApplicationError('replay.unavailable', 'This generation did not commit any changes, so there is nothing to replay.');
+    let project: PersistedProjectEnvelope | null;
+    try { project = this.current?.document.id === record.documentId ? this.current : await this.persistence.load(record.documentId); } catch { project = null; }
+    const snapshot = project?.history.snapshots.find(item => item.id === record.snapshotBefore);
+    if (!snapshot) throw new ApplicationError('replay.unavailable', 'The design from before this generation is no longer retained, so it cannot be replayed.');
+    return { baseDocument: structuredClone(snapshot.document), operations: structuredClone(record.operations), committedRevision: record.committedRevision };
+  }
+
+  async acknowledgeRender(id: string, revision: number, success: boolean, message?: string, review?: unknown): Promise<AgentRunRecord> {
     const managed = this.requireRun(id);
     if (managed.record.state !== 'RENDERING' || managed.record.committedRevision !== revision) throw new ApplicationError('render.conflict', 'This rendering acknowledgement does not match the committed design.');
+    let renderReview: RenderReviewResult | undefined;
+    if (review !== undefined) {
+      const parsed = validateRenderReview(review);
+      if (!parsed.ok) throw new ApplicationError('render.invalid_review', `The render review is invalid: ${parsed.diagnostics[0]?.message ?? 'unexpected shape.'}`);
+      renderReview = structuredClone(parsed.value);
+    }
     if (managed.renderTimer) clearTimeout(managed.renderTimer);
+    if (renderReview) managed.record.renderReview = renderReview;
     if (!success) { await this.fail(managed, new ApplicationError('render.failed', message?.slice(0, 500) || 'The design committed but could not be rendered.')); return structuredClone(managed.record); }
     await this.state(managed, 'QA');
     const validation = validateDocument(this.requireProject().document);
@@ -285,7 +320,49 @@ export class ProjectService implements ProjectLibrary {
     return exporter.export(structuredClone(this.requireProject().document));
   }
 
+  private beginAttempt(managed: ManagedRun, kind: RunAttemptKind, trigger: Diagnostic[], promptDelta?: string): void {
+    const attempts = managed.record.attempts ??= [];
+    attempts.push({
+      index: attempts.length, kind, startedAt: timestamp(), phases: [], trigger: structuredClone(trigger), findings: [],
+      ...(promptDelta !== undefined ? { promptDelta: promptDelta.slice(0, MAX_PROMPT_DELTA_CHARS) } : {}),
+    });
+  }
+  /** The record object is replaced on every state transition, so the attempt is always looked up afresh. */
+  private currentAttempt(managed: ManagedRun): RunAttempt | undefined { return managed.record.attempts?.at(-1); }
+  private openAttempt(managed: ManagedRun): RunAttempt | undefined {
+    const attempt = this.currentAttempt(managed);
+    return attempt && attempt.finishedAt === undefined ? attempt : undefined;
+  }
+  /** Records how an attempt ended without closing it; the terminal state transition closes it. */
+  private markAttempt(managed: ManagedRun, outcome: RunAttemptOutcome, findings?: Diagnostic[], draft?: Operation[]): void {
+    const attempt = this.openAttempt(managed);
+    if (!attempt) return;
+    attempt.outcome = outcome;
+    if (findings) attempt.findings = structuredClone(findings.slice(0, 50));
+    if (draft?.length) attempt.draftOperations = structuredClone(draft);
+  }
+  private finishAttempt(managed: ManagedRun, outcome: RunAttemptOutcome): void {
+    const attempt = this.openAttempt(managed);
+    if (!attempt) return;
+    attempt.outcome = outcome;
+    attempt.finishedAt = timestamp();
+  }
+  private async recordPrompt(managed: ManagedRun, prompt: string): Promise<void> {
+    const index = this.currentAttempt(managed)?.index;
+    if (index === undefined) return;
+    const bytes = Buffer.byteLength(prompt, 'utf8');
+    const sha256 = createHash('sha256').update(prompt, 'utf8').digest('hex');
+    let retained = false;
+    if (this.artifacts && bytes <= MAX_PROMPT_ARTIFACT_BYTES) {
+      try { await this.artifacts.savePrompt(managed.record.id, index, prompt); retained = true; }
+      catch { retained = false; /* An unretained prompt never fails the run. */ }
+    }
+    const attempt = this.currentAttempt(managed);
+    if (attempt?.index === index) attempt.prompt = { sha256, bytes, retained };
+  }
+
   private async execute(managed: ManagedRun, request: Parameters<CodingAgent['execute']>[0]): Promise<void> {
+    this.beginAttempt(managed, 'initial', []);
     await this.state(managed, 'PLANNING');
     if (terminal.has(managed.record.state)) return;
     await this.state(managed, 'RUNNING');
@@ -294,40 +371,59 @@ export class ProjectService implements ProjectLibrary {
     let batch!: import('../domain/types').OperationBatch;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (managed.abort.signal.aborted || terminal.has(managed.record.state)) return;
-      if (attempt > 0) await this.state(managed, 'RUNNING');
-      const attemptRequest = attempt === 0 ? request : { ...request, runId: `${request.runId}-repair`, prompt: `${request.prompt}\n\nComposition repair feedback: ${managed.record.qaResults.map(issue => issue.message).join(' ')} Return a complete replacement proposal from the same original revision. The prior draft was not committed.` };
+      let attemptRequest = request;
+      if (attempt > 0) {
+        const feedback = `\n\nComposition repair feedback: ${managed.record.qaResults.map(issue => issue.message).join(' ')} Return a complete replacement proposal from the same original revision. The prior draft was not committed.`;
+        this.beginAttempt(managed, 'composition-repair', this.currentAttempt(managed)?.findings ?? [], feedback);
+        attemptRequest = { ...request, runId: `${request.runId}-repair`, prompt: `${request.prompt}${feedback}` };
+        await this.state(managed, 'RUNNING');
+      }
       managed.activeAttemptId = attemptRequest.runId;
       let response: unknown;
-    for await (const event of (managed.agent ?? this.agent).execute(attemptRequest, managed.abort.signal)) {
-      if (event.type === 'response') response = event.response;
-      else if (event.type !== 'state' && event.type !== 'result') managed.events.push({ ...structuredClone(event), runId: managed.record.id });
-      if (managed.abort.signal.aborted) break;
-    }
-    if (managed.abort.signal.aborted) { if (!terminal.has(managed.record.state)) await this.state(managed, 'CANCELLED'); return; }
-    if (!response || typeof response !== 'object' || !('operations' in response)) throw new ApplicationError('agent.response', 'The model did not return structured design operations.');
-    await this.state(managed, 'VALIDATING_OPERATIONS');
-    if (terminal.has(managed.record.state)) return;
-    const parsed = parseBatch({ id: randomUUID(), documentId: request.documentId, expectedRevision: request.baseRevision, source: 'agent', runId: request.runId, capabilitySet: request.operationCapabilities, operations: response.operations });
-    if (!parsed.ok) { managed.record.validationResults = parsed.diagnostics; throw new ApplicationError('agent.operations', parsed.diagnostics.map(item => item.message).join('; ')); }
-    batch = parsed.value;
-    for (const [operationIndex, operation] of batch.operations.entries()) {
-      if (operation.type === 'node.create' && !renderedCreationKinds.has(operation.node.kind)) {
-        const issue: Diagnostic = { code: 'agent.node-kind', message: `Creation of ${operation.node.kind} is not supported by the current canvas. Use an advertised node kind.`, severity: 'error', operationIndex, ...(typeof operation.node.id === 'string' ? { targetId: operation.node.id } : {}) };
-        managed.record.validationResults = [issue];
-        throw new ApplicationError(issue.code, issue.message);
+      for await (const event of (managed.agent ?? this.agent).execute(attemptRequest, managed.abort.signal)) {
+        if (event.type === 'response') response = event.response;
+        else if (event.type === 'attempt-input') await this.recordPrompt(managed, event.prompt);
+        else if (event.type === 'telemetry') {
+          const attemptRecord = this.openAttempt(managed);
+          if (attemptRecord && isValidProviderTelemetry(event.telemetry)) attemptRecord.telemetry = structuredClone(event.telemetry);
+        }
+        else if (event.type !== 'state' && event.type !== 'result') managed.events.push({ ...structuredClone(event), runId: managed.record.id });
+        if (managed.abort.signal.aborted) break;
       }
-    }
-    if (batch.operations.length === 0) throw new ApplicationError('agent.empty', 'The model returned no edits. Retry with a more specific request.');
+      if (managed.abort.signal.aborted) { if (!terminal.has(managed.record.state)) await this.state(managed, 'CANCELLED'); return; }
+      if (!response || typeof response !== 'object' || !('operations' in response)) { this.markAttempt(managed, 'rejected'); throw new ApplicationError('agent.response', 'The model did not return structured design operations.'); }
+      const attemptRecord = this.openAttempt(managed);
+      if (attemptRecord && Array.isArray(response.operations)) attemptRecord.proposedOperationCount = response.operations.length;
+      await this.state(managed, 'VALIDATING_OPERATIONS');
+      if (terminal.has(managed.record.state)) return;
+      const parsed = parseBatch({ id: randomUUID(), documentId: request.documentId, expectedRevision: request.baseRevision, source: 'agent', runId: request.runId, capabilitySet: request.operationCapabilities, operations: response.operations });
+      if (!parsed.ok) { managed.record.validationResults = parsed.diagnostics; this.markAttempt(managed, 'rejected', parsed.diagnostics); throw new ApplicationError('agent.operations', parsed.diagnostics.map(item => item.message).join('; ')); }
+      batch = parsed.value;
+      for (const [operationIndex, operation] of batch.operations.entries()) {
+        if (operation.type === 'node.create' && !renderedCreationKinds.has(operation.node.kind)) {
+          const issue: Diagnostic = { code: 'agent.node-kind', message: `Creation of ${operation.node.kind} is not supported by the current canvas. Use an advertised node kind.`, severity: 'error', operationIndex, ...(typeof operation.node.id === 'string' ? { targetId: operation.node.id } : {}) };
+          managed.record.validationResults = [issue];
+          this.markAttempt(managed, 'rejected', [issue], batch.operations);
+          throw new ApplicationError(issue.code, issue.message);
+        }
+      }
+      if (batch.operations.length === 0) { const empty = diagnostic('agent.empty', 'The model returned no edits. Retry with a more specific request.'); this.markAttempt(managed, 'rejected', [empty]); throw new ApplicationError('agent.empty', empty.message); }
 
       const current = this.requireProject();
       const allowed = request.selectedNodeIds.length ? collectSubtree(this.atRevision(request.baseRevision).document, request.selectedNodeIds) : Object.keys(request.documentFragment.nodes);
       const allowedPages = !request.selectedNodeIds.length && request.documentFragment.page ? [request.documentFragment.page.id] : undefined;
       const candidate = applyBatch(current.document, batch, current.appliedBatchIds, { allowedNodeIds: allowed, ...(allowedPages ? { allowedPageIds: allowedPages } : {}) });
-      if (candidate.status === 'rejected') { managed.record.validationResults = candidate.diagnostics; throw new ApplicationError(candidate.diagnostics[0]?.code ?? 'agent.operations', candidate.diagnostics.map(issue => issue.message).join('; ')); }
+      if (candidate.status === 'rejected') { managed.record.validationResults = candidate.diagnostics; this.markAttempt(managed, 'rejected', candidate.diagnostics, batch.operations); throw new ApplicationError(candidate.diagnostics[0]?.code ?? 'agent.operations', candidate.diagnostics.map(issue => issue.message).join('; ')); }
       const quality = assessPageComposition(candidate.document, request);
+      // The findings are kept on the attempt before qaResults is overwritten by the next one.
+      const findingsHolder = this.openAttempt(managed);
+      if (findingsHolder) findingsHolder.findings = structuredClone(quality.slice(0, 50));
       managed.record.qaResults = quality;
       if (!quality.length) break;
-      if (attempt === 1) throw new ApplicationError('quality.incomplete', 'The page still needs composition work after one repair. No incomplete draft was saved.');
+      if (attempt === 1) { this.markAttempt(managed, 'rejected', quality, batch.operations); throw new ApplicationError('quality.incomplete', 'The page still needs composition work after one repair. No incomplete draft was saved.'); }
+      const requested = this.openAttempt(managed);
+      if (requested) requested.draftOperations = structuredClone(batch.operations);
+      this.finishAttempt(managed, 'repair-requested');
       managed.events.push({ type: 'progress', runId: managed.record.id, phase: 'RUNNING', message: 'Review found an incomplete page. Refining composition before saving.' });
       for (const issue of quality) managed.events.push({ type: 'diagnostic', runId: managed.record.id, diagnostic: { ...issue, severity: 'warning' } });
     }
@@ -341,10 +437,11 @@ export class ProjectService implements ProjectLibrary {
       const allowedPages = !request.selectedNodeIds.length && request.documentFragment.page ? [request.documentFragment.page.id] : undefined;
       const outcome = await this.commit(batch, allowed, allowedPages);
       managed.record.validationResults = outcome.result.diagnostics;
-      if (outcome.result.status === 'rejected') throw new ApplicationError(outcome.result.diagnostics[0].code, outcome.result.diagnostics.map(item => item.message).join('; '));
+      if (outcome.result.status === 'rejected') { this.markAttempt(managed, 'rejected', outcome.result.diagnostics, batch.operations); throw new ApplicationError(outcome.result.diagnostics[0].code, outcome.result.diagnostics.map(item => item.message).join('; ')); }
       managed.record.committedRevision = outcome.result.revision;
       managed.record.snapshotBefore = `before-${batch.id}`;
       managed.record.snapshotAfter = `after-${batch.id}`;
+      this.finishAttempt(managed, 'committed');
       managed.events.push({ type: 'result', runId: request.runId, revision: outcome.result.revision, outcome: 'committed' });
       await this.state(managed, 'RENDERING');
       if (managed.record.state === 'RENDERING') managed.renderTimer = setTimeout(() => { void this.fail(managed, new ApplicationError('render.timeout', 'Design saved, but no rendering acknowledgement was received. Reopen the project.')); }, 30000);
@@ -361,11 +458,19 @@ export class ProjectService implements ProjectLibrary {
     if (terminal.has(managed.record.state)) return;
     const candidate = structuredClone(managed.record);
     candidate.state = state;
-    if (terminal.has(state)) candidate.finishedAt = timestamp();
+    const at = timestamp();
+    const attempt = candidate.attempts?.at(-1);
+    const open = attempt && attempt.finishedAt === undefined ? attempt : undefined;
+    (candidate.timeline ??= []).push({ state, at, ...(attempt ? { attemptIndex: attempt.index } : {}) });
+    open?.phases.push({ state, at });
+    if (terminal.has(state)) {
+      candidate.finishedAt = at;
+      if (open) { open.outcome ??= state === 'CANCELLED' ? 'cancelled' : 'failed'; open.finishedAt = at; }
+    }
     try {
       await this.runStore.save(candidate);
       managed.record = candidate;
-      managed.events.push({ type: 'state', runId: candidate.id, state, at: timestamp() });
+      managed.events.push({ type: 'state', runId: candidate.id, state, at });
     } catch (error) {
       const issue = diagnostic('run.store-save', error instanceof Error ? `Run status could not be saved: ${error.message}` : 'Run status could not be saved.');
       const failed = structuredClone(managed.record);

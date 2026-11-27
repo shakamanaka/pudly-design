@@ -150,7 +150,7 @@ describe('durable agent run records', () => {
     expect(record.designSystemContext?.policy.rules['literal-color']).toBe('warning');
     expect(record.designSystemContext?.catalog.button?.semanticRole).toBe('action');
     const stored = JSON.parse(await readFile(join(storeDirectory, `${runId}.json`), 'utf8')) as Record<string, unknown>;
-    expect(stored.formatVersion).toBe(1);
+    expect(stored.formatVersion).toBe(2);
     expect(await store.loadAll()).toHaveLength(1);
     stored.unrecognized = true;
     await writeFile(join(storeDirectory, `${runId}.json`), JSON.stringify(stored));

@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { CodingAgentError } from "../../domain/agent-error";
-import type { AgentStatus, CodingAgent, CodingAgentRequest, CodingAgentResponse, Diagnostic, OperationType, RunEvent, RunState } from "../../domain/types";
+import type { AgentStatus, CodingAgent, CodingAgentEvent, CodingAgentRequest, Diagnostic, OperationType, ProviderUsage, RunState } from "../../domain/types";
+import { compactTelemetry, pickUsage, reportedSessionId } from "../providers/shared";
 import { AgentProtocolError, buildResponseSchema, parseAgentResponse } from "./protocol";
 import { operationReference } from './operation-reference';
 import { buildDesignBrief, designGenerationTimeout } from '../../application/design-brief';
@@ -102,7 +103,7 @@ export class CodexCliAdapter implements CodingAgent {
     }
   }
 
-  async *execute(request: CodingAgentRequest, signal: AbortSignal): AsyncIterable<RunEvent | { type: "response"; response: CodingAgentResponse }> {
+  async *execute(request: CodingAgentRequest, signal: AbortSignal): AsyncIterable<CodingAgentEvent> {
     if (!request.runId || this.runs.has(request.runId)) throw new CodexAdapterError("Run ID is missing or already active.", "run.duplicate");
     const capabilities = this.readCapabilities(request.operationCapabilities);
     const prompt = this.buildPrompt(request);
@@ -126,9 +127,12 @@ export class CodexCliAdapter implements CodingAgent {
     let stdoutBuffer = "";
     let child: ChildProcessWithoutNullStreams | undefined;
     let settled = false;
-    const events: RunEvent[] = [];
+    const events: Exclude<CodingAgentEvent, { type: "response" }>[] = [];
+    let reportedUsage: ProviderUsage | undefined;
+    let sessionId: string | undefined;
+    let spawnedAt: number | undefined;
     let wake: (() => void) | undefined;
-    const push = (event: RunEvent) => { events.push(event); wake?.(); wake = undefined; };
+    const push = (event: Exclude<CodingAgentEvent, { type: "response" }>) => { events.push(event); wake?.(); wake = undefined; };
     const setState = (state: RunState) => {
       run.state = state;
       push({ type: "state", runId: request.runId, state, at: new Date().toISOString() });
@@ -147,6 +151,13 @@ export class CodexCliAdapter implements CodingAgent {
       const record = event as Record<string, unknown>;
       if (record.type === "error" || record.type === "turn.failed") {
         throw codexTurnError(record);
+      }
+      if (record.type === "thread.started") sessionId = reportedSessionId(record.thread_id);
+      if (record.type === "turn.completed") {
+        reportedUsage = pickUsage(record.usage, {
+          input_tokens: "inputTokens", cached_input_tokens: "cachedInputTokens", cache_write_input_tokens: "cacheWriteInputTokens",
+          output_tokens: "outputTokens", reasoning_output_tokens: "reasoningOutputTokens",
+        }) ?? reportedUsage;
       }
       if (record.type === "item.started" || record.type === "item.completed" || record.type === "turn.started") {
         push({ type: "progress", runId: request.runId, phase: "RUNNING", message: "Codex is preparing design operations." });
@@ -193,7 +204,9 @@ export class CodexCliAdapter implements CodingAgent {
         detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"],
       });
       run.process = child;
+      spawnedAt = Date.now();
       setState("RUNNING");
+      push({ type: "attempt-input", runId: request.runId, prompt });
       child.once("error", (error) => { processError = error; });
       child.once("close", (code) => {
         exitCode = code;
@@ -246,6 +259,13 @@ export class CodexCliAdapter implements CodingAgent {
         try { parseLine(stdoutBuffer); } catch (error) { processError = error instanceof Error ? error : new Error("Codex event parsing failed."); }
       }
       while (events.length) yield events.shift()!;
+      // Codex reports no cost; duration is measured here, usage comes only from turn.completed.
+      const telemetry = compactTelemetry({
+        ...(reportedUsage ? { usage: reportedUsage } : {}),
+        ...(sessionId ? { providerSessionId: sessionId } : {}),
+        ...(spawnedAt !== undefined ? { providerDurationMs: Date.now() - spawnedAt } : {}),
+      });
+      if (telemetry) yield { type: "telemetry", runId: request.runId, telemetry };
 
       if (run.cancelRequested || signal.aborted) { setState("CANCELLED"); yield* events.splice(0); return; }
       if (run.outputExceeded) throw new CodexAdapterError("Codex output exceeded the configured size limit.", "agent.output_too_large");

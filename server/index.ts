@@ -12,6 +12,7 @@ import { VueExporter } from '../src/adapters/export/vue';
 import { BundledExporter } from '../src/adapters/export/bundle';
 import { LocalDesignPersistence } from "../src/adapters/persistence/local-files";
 import { LocalAgentRunStore } from "../src/adapters/persistence/local-run-store";
+import { LocalRunArtifactStore } from "../src/adapters/persistence/local-run-artifacts";
 import { ProjectService } from "../src/application/project-service";
 import { createLocalApiHandler, DEFAULT_LOCAL_PORT } from "./router";
 import { ProviderSelectionRequiredAgent } from "../src/adapters/providers/selection-required-agent";
@@ -53,7 +54,8 @@ export async function startServer(options: LocalServerOptions = {}): Promise<Ret
   const persistence = new LocalDesignPersistence(dataDirectory);
   const providers = options.providers ?? await openProviderRegistry(join(dataDirectory, "provider-connections"));
   const agent = new ProviderSelectionRequiredAgent();
-  const service = await ProjectService.open(persistence, agent, new LocalAgentRunStore(join(dataDirectory, "runs")), providers);
+  const runsDirectory = join(dataDirectory, "runs");
+  const service = await ProjectService.open(persistence, agent, new LocalAgentRunStore(runsDirectory), providers, new LocalRunArtifactStore(runsDirectory));
   service.registerExporter("native", new NativeExporter());
   service.registerExporter("figma", new FigmaExporter());
   service.registerExporter('vue', new BundledExporter(new VueExporter(), 'pudly-vue.zip'));

@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from '../../../src/adapters/providers/claude-code-adapter.js';
 import { MiniMaxAdapter } from '../../../src/adapters/providers/minimax-adapter.js';
-import type { CodingAgentRequest, RunEvent } from '../../../src/domain/types.js';
+import type { CodingAgentRequest, CodingAgentEvent as RunEvent } from '../../../src/domain/types.js';
 
 const roots: string[] = [];
 async function createRoot(): Promise<string> {

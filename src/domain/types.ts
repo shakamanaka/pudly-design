@@ -343,6 +343,56 @@ export type RunEvent =
       outcome: 'committed' | 'rejected' | 'rolled-back';
     };
 
+export type ProviderUsage = {
+  inputTokens?: number;
+  cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
+  outputTokens?: number;
+  reasoningOutputTokens?: number;
+};
+/** At most 10 messages of at most 500 characters each. */
+export type ProviderFormatRetries = { count: number; messages: string[] };
+/** Only values the provider itself reported (or the adapter measured); absent means unavailable, never zero. */
+export type ProviderTelemetry = {
+  usage?: ProviderUsage;
+  costUsd?: number;
+  providerDurationMs?: number;
+  providerSessionId?: string;
+  formatRetries?: ProviderFormatRetries;
+};
+export type RunAttemptKind = 'initial' | 'composition-repair';
+export type RunAttemptOutcome = 'committed' | 'repair-requested' | 'rejected' | 'failed' | 'cancelled';
+export type RunAttempt = {
+  index: number;
+  kind: RunAttemptKind;
+  startedAt: string;
+  finishedAt?: string;
+  phases: { state: RunState; at: string }[];
+  prompt?: { sha256: string; bytes: number; retained: boolean };
+  /** Suffix appended to the request prompt relative to attempt 0; absent for attempt 0. */
+  promptDelta?: string;
+  /** Diagnostics that caused this attempt (empty for the initial attempt). */
+  trigger: Diagnostic[];
+  /** Validation or QA issues found on this attempt's own output. */
+  findings: Diagnostic[];
+  proposedOperationCount?: number;
+  /** Only for attempts whose proposal was not committed. */
+  draftOperations?: Operation[];
+  outcome?: RunAttemptOutcome;
+  telemetry?: ProviderTelemetry;
+};
+export type GeometryIssue = { code: 'text-overlap' | 'text-overflow' | 'horizontal-overflow'; width: number; nodeId?: string };
+export type RenderReviewResult = {
+  startedAt: string;
+  durationMs: number;
+  outcome: 'passed' | 'failed' | 'error';
+  viewports: { width: number; issues: GeometryIssue[] }[];
+  message?: string;
+};
+/** Adapter-only events. The application consumes them; they are never listed as public run events. */
+export type AttemptInputEvent = { type: 'attempt-input'; runId: string; prompt: string };
+export type TelemetryEvent = { type: 'telemetry'; runId: string; telemetry: ProviderTelemetry };
+export type CodingAgentEvent = RunEvent | AttemptInputEvent | TelemetryEvent | { type: 'response'; response: CodingAgentResponse };
 export type CodingAgentRequest = {
   runId: string;
   documentId: DocumentId;
@@ -377,6 +427,10 @@ export type AgentRunRecord = {
   qaResults: Diagnostic[];
   designSystemContext?: CodingAgentRequest['designSystemContext'];
   documentFragment?: DesignDocumentFragment;
+  /** One entry per provider attempt. Absent on records written before run observability (format version 1). */
+  attempts?: RunAttempt[];
+  timeline?: { state: RunState; at: string; attemptIndex?: number }[];
+  renderReview?: RenderReviewResult;
 };
 export interface AgentRunStore {
   loadAll(): Promise<AgentRunRecord[]>;
@@ -419,7 +473,7 @@ export interface CodingAgent {
   execute(
     request: CodingAgentRequest,
     signal: AbortSignal,
-  ): AsyncIterable<RunEvent | { type: 'response'; response: CodingAgentResponse }>;
+  ): AsyncIterable<CodingAgentEvent>;
   cancel(runId: string): Promise<void>;
   getStatus(runId: string): Promise<AgentStatus>;
 }

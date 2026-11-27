@@ -1,5 +1,5 @@
 import { CodingAgentError } from '../../domain/agent-error.js';
-import type { CodingAgentRequest, CodingAgentResponse, Diagnostic, OperationType, RunEvent, RunState } from '../../domain/types.js';
+import type { CodingAgentRequest, CodingAgentResponse, Diagnostic, OperationType, ProviderTelemetry, ProviderUsage, RunEvent, RunState } from '../../domain/types.js';
 import { AgentProtocolError, buildResponseSchema, parseAgentResponse } from '../codex/protocol.js';
 import { operationReference } from '../codex/operation-reference.js';
 import { buildDesignBrief } from '../../application/design-brief.js';
@@ -80,6 +80,33 @@ export function diagnosticEvent(runId: string, code: string, message: string): R
 }
 export function resultEvents(runId: string, response: CodingAgentResponse): RunEvent[] {
   return response.operations.map((operation, index) => ({ type: 'operation-proposed', runId, index, operationType: operation.type }));
+}
+/** Provider numbers are kept only when finite and non-negative; anything else is dropped, never defaulted. */
+export function reportedNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+export function reportedSessionId(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 && value.length <= 256 ? value : undefined;
+}
+/** Builds usage from provider fields (provider field -> telemetry field); undefined when nothing was reported. */
+export function pickUsage(source: unknown, fields: Readonly<Record<string, keyof ProviderUsage>>): ProviderUsage | undefined {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return undefined;
+  const usage: ProviderUsage = {};
+  for (const [from, to] of Object.entries(fields)) {
+    const value = reportedNumber((source as Record<string, unknown>)[from]);
+    if (value !== undefined) usage[to] = value;
+  }
+  return Object.keys(usage).length > 0 ? usage : undefined;
+}
+/** Drops absent members and returns undefined when no metric was reported at all. */
+export function compactTelemetry(telemetry: ProviderTelemetry): ProviderTelemetry | undefined {
+  const result: ProviderTelemetry = {};
+  if (telemetry.usage && Object.keys(telemetry.usage).length > 0) result.usage = telemetry.usage;
+  if (telemetry.costUsd !== undefined) result.costUsd = telemetry.costUsd;
+  if (telemetry.providerDurationMs !== undefined) result.providerDurationMs = telemetry.providerDurationMs;
+  if (telemetry.providerSessionId !== undefined) result.providerSessionId = telemetry.providerSessionId;
+  if (telemetry.formatRetries) result.formatRetries = telemetry.formatRetries;
+  return Object.keys(result).length > 0 ? result : undefined;
 }
 export function safeJsonContent(value: unknown): string | undefined {
   if (typeof value === 'string') return value;
