@@ -1,5 +1,5 @@
 ## 0. Provider neutrality and isolated ports
-- [ ] 0.1 Make the server port configurable (`PUDLY_PORT`, e2e `PUDLY_E2E_PORT`), keeping the loopback origin policy. Remove the default Codex fallback agent, the Codex-named run diagnostics and the Codex-first connection defaults.
+- [x] 0.1 Make the server port configurable (`PUDLY_PORT`, e2e `PUDLY_E2E_PORT`), keeping the loopback origin policy. Remove the default Codex fallback agent, the Codex-named run diagnostics and the Codex-first connection defaults.
 
 ## 1. Telemetry and attempt records (package A)
 - [x] 1.1 Domain types, run-record format version 2 with a bounded validator, and version 1 compatibility tests.
@@ -9,8 +9,8 @@
 - [x] 1.5 Local API: runs list fields, the prompt route and the replay route. Contract document and integration tests.
 
 ## 2. Replay engine (package B)
-- [ ] 2.1 `replaySteps` with per-step validation. The equivalence test against `applyBatch` covers an empty page, nested frames and vectors.
-- [ ] 2.2 `BuildReplayPlayer.vue`: read-only canvas, play/pause/step/scrub/speed/viewport, honest labelling and reduced motion. Component tests.
+- [x] 2.1 `replaySteps` with per-step validation. The equivalence test against `applyBatch` covers an empty page, nested frames and vectors.
+- [x] 2.2 `BuildReplayPlayer.vue`: read-only canvas, play/pause/step/scrub/speed/viewport, honest labelling and reduced motion. Component tests.
 
 ## 3. Integration UI (package C)
 - [ ] 3.1 The geometry review returns all bounded issues per viewport and its duration. App sends the structured review.
