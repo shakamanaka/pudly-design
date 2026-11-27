@@ -3,7 +3,7 @@ import { reactive } from 'vue';
 import type { AgentRunRecord, DesignDocument, Diagnostic, RunAttempt, RunAttemptOutcome } from '../../domain/types';
 import { LocalApiError, localApi } from '../services/local-api';
 import {
-  UNAVAILABLE, runDurationMs, formatCost, formatCount, formatDateTime, formatDuration, phaseDurations, stateLabel,
+  UNAVAILABLE, runDurationMs, formatCost, formatCount, formatDateTime, formatDuration, phaseDurations, stateLabel, cleanRetryMessage,
 } from '../run-format';
 
 const props = defineProps<{ run: AgentRunRecord; document: DesignDocument | null }>();
@@ -169,8 +169,9 @@ const reviewOutcome = { passed: 'Passed', failed: 'Failed', error: 'Could not co
               <li
                 v-for="(message, position) in attempt.telemetry.formatRetries.messages"
                 :key="position"
+                :title="message"
               >
-                {{ message }}
+                {{ cleanRetryMessage(message) }}
               </li>
             </ul>
           </section>

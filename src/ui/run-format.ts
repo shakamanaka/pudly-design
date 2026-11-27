@@ -29,6 +29,20 @@ const stateLabels: Record<RunState, string> = {
 };
 export const stateLabel = (state: RunState) => stateLabels[state] ?? state;
 
+/** Run-level label: a failed run that still committed a revision is "Saved with issues", not "Failed". */
+export function runOutcomeLabel(run: Pick<AgentRunRecord, 'state' | 'committedRevision'>): string {
+  return run.state === 'FAILED' && run.committedRevision !== undefined ? 'Saved with issues' : stateLabel(run.state);
+}
+
+/** Provider format-retry text without internal tool markup, cut on a word boundary. */
+export function cleanRetryMessage(message: string, max = 320): string {
+  const text = message.replace(/<\/?[a-z_]+>?/gi, ' ').replace(/<\/?[a-z_]*$/i, '').replace(/\s+/g, ' ').trim();
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const space = cut.lastIndexOf(' ');
+  return `${cut.slice(0, space > max * 0.6 ? space : max)}…`;
+}
+
 export function runDurationMs(run: Pick<AgentRunRecord, 'startedAt' | 'finishedAt'>): number | undefined {
   if (!run.finishedAt) return undefined;
   const ms = Date.parse(run.finishedAt) - Date.parse(run.startedAt);

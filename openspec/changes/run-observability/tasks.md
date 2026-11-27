@@ -18,5 +18,5 @@
 - [x] 3.3 Browser tests: keyboard access, no overflow at 375 px, and replay ending on the committed document.
 
 ## 4. Acceptance
-- [ ] 4.1 Independent QA review of packages A–C, plus a visual evidence gallery at web/tablet/mobile × light/dark.
+- [x] 4.1 Independent QA review of packages A–C, plus a visual evidence gallery at web/tablet/mobile × light/dark.
 - [ ] 4.2 A real Claude Haiku 5.5 run and a real Codex run through Pudly's normal flow. Each records its attempts, tokens and timeline, and replays to its committed revision. A Claude format-retry case is recorded if one occurs naturally. Development journal and scenario traceability.

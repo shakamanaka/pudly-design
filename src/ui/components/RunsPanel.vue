@@ -3,7 +3,7 @@ import { computed, nextTick, ref } from 'vue';
 import type { AgentRunRecord, DesignDocument } from '../../domain/types';
 import { LocalApiError, localApi, type ReplayResponse } from '../services/local-api';
 import {
-  UNAVAILABLE, formatCost, formatCount, formatDateTime, formatDuration, reportedCost, runDurationMs, stateLabel, summedTokens,
+  UNAVAILABLE, formatCost, formatCount, formatDateTime, formatDuration, reportedCost, runDurationMs, runOutcomeLabel, summedTokens,
 } from '../run-format';
 import BuildReplayPlayer from './BuildReplayPlayer.vue';
 import RunTimeline from './RunTimeline.vue';
@@ -215,7 +215,7 @@ defineExpose({ openPanel });
               >
                 <span class="run-row__top">
                   <strong>{{ providerLabel(run) }}</strong>
-                  <span :class="['pill', `state-${run.state.toLowerCase()}`]">{{ stateLabel(run.state) }}</span>
+                  <span :class="['pill', run.state === 'FAILED' && run.committedRevision !== undefined ? 'state-saved-issues' : `state-${run.state.toLowerCase()}`]">{{ runOutcomeLabel(run) }}</span>
                 </span>
                 <span class="run-row__meta">{{ formatDateTime(run.startedAt) }} · {{ run.finishedAt ? formatDuration(runDurationMs(run)) : 'In progress' }}</span>
                 <span class="run-row__meta">{{ tokenLabel(run) }}<span v-if="reportedCost(run.attempts) !== undefined"> · {{ formatCost(reportedCost(run.attempts)!) }} <small>reported by provider</small></span></span>
@@ -235,7 +235,7 @@ defineExpose({ openPanel });
             <div>
               <h3>{{ providerLabel(selected) }}</h3>
               <p class="muted">
-                {{ stateLabel(selected.state) }} · base revision {{ selected.baseRevision }}{{ selected.committedRevision !== undefined ? ` · committed revision ${selected.committedRevision}` : '' }}
+                {{ runOutcomeLabel(selected) }} · base revision {{ selected.baseRevision }}{{ selected.committedRevision !== undefined ? ` · committed revision ${selected.committedRevision}` : '' }}
               </p>
             </div>
             <button
@@ -336,6 +336,7 @@ defineExpose({ openPanel });
 .pill { display: inline-block; padding: 1px 7px; border: 1px solid #4b4d5a; border-radius: 999px; color: #d4d6de; background: #292b34; font-size: 10px; }
 .state-succeeded { color: #8fe0b5; border-color: #3d6f55; }
 .state-failed, .state-rolled_back { color: #ffb4b4; border-color: #7a4950; }
+.state-saved-issues { color: #f3d28b; border-color: #7a6a3d; }
 .runs-detail { display: grid; gap: 10px; min-width: 0; }
 .runs-detail__head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .runs-detail h3 { margin: 0; font-size: 13px; overflow-wrap: anywhere; }

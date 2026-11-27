@@ -223,3 +223,20 @@ describe('RunsPanel', () => {
     w.unmount();
   });
 });
+
+describe('run-format helpers', async () => {
+  const { cleanRetryMessage, runOutcomeLabel } = await import('../../src/ui/run-format');
+  it('strips tool markup and cuts retry text on a word boundary', () => {
+    const raw = '<tool_use_error>InputValidationError: StructuredOutput was called with input that could not be parsed as JSON. Retry with valid JSON.</tool_use_e';
+    expect(cleanRetryMessage(raw)).toBe('InputValidationError: StructuredOutput was called with input that could not be parsed as JSON. Retry with valid JSON.');
+    const long = `word ${'abcdefgh '.repeat(60)}`;
+    const cut = cleanRetryMessage(long, 100);
+    expect(cut.endsWith('…')).toBe(true);
+    expect(cut.length).toBeLessThanOrEqual(101);
+  });
+  it('labels a failed run that committed a revision as saved with issues', () => {
+    expect(runOutcomeLabel({ state: 'FAILED', committedRevision: 1 })).toBe('Saved with issues');
+    expect(runOutcomeLabel({ state: 'FAILED' })).toBe('Failed');
+    expect(runOutcomeLabel({ state: 'SUCCEEDED', committedRevision: 1 })).toBe('Succeeded');
+  });
+});

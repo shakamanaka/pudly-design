@@ -191,3 +191,35 @@ The web editor now checks full-page generations using the actual Canvas renderer
 Separate Luna agents implemented the probe and verified the browser workflow. Chromium and WebKit passed six browser cases covering text and artboard failures, breakpoint-specific defects at 768 and 1440 px, a clean page with hanging whitespace, scoped bypass and preserved revisions. The integration suite exercises failure through the real service and compares the persisted envelope. Replaying the saved model artifacts in both engines found mobile overflow in the original Luna UMBRAL and the Haiku compact recovery. Luna revision 4 and the art-directed Río Vivo passed browser geometry. The new check measures text and horizontal geometry. It leaves minimum gutters and aesthetic scoring for separate review. The replay used existing artifacts without provider inference and the project library retained seven entries.
 
 Lint, strict types, build and 386 tests across 63 files passed. Browser fixtures and acceptance replay used independent storage and mocked run responses, with source project reads preserved. Strict OpenSpec validation and codebase indexing passed.
+
+## Run observability — 2026-11-26
+
+Work moved from Codex to Claude Code, split as follows: Opus coordinated and reviewed, Sonnet agents implemented the packages in separate worktrees, and Haiku agents ran the live acceptance. OpenSpec change `run-observability`. Runs are now provider-neutral: no default Codex fallback agent remains, and diagnostics are neutral. The server port is configurable (`PUDLY_PORT`; the browser tests use `PUDLY_E2E_PORT=5175`), so tests never collide with a running editor.
+
+Each run records attempts with these fields:
+- kind and outcome;
+- timestamped phases;
+- the SHA-256 of the exact prompt, with an owner-only sidecar file;
+- the prompt delta from the previous attempt;
+- trigger diagnostics and findings;
+- bounded draft operations;
+- the model's summary;
+- telemetry that comes only from the provider: tokens by category, the Claude-reported cost, provider duration and format retries.
+
+Locally measured time is stored separately as wall clock. The geometry review persists every issue per viewport. A committed generation can be replayed operation by operation (`replaySteps`, equivalence-tested against `applyBatch`). The editor has a Runs panel with an attempt timeline, a Flagged section, prompt and delta disclosure, and the replay player. An independent Sonnet review found no critical defects. Its eight medium and low findings were fixed: the size guard on drafts, provider-only durations, summed Codex turns, structural detection of Claude retries, the terminal timeline entry on recovery, tolerant review acknowledgement, and list truncation.
+
+Live acceptance used isolated storage on port 5191. Evidence and the gallery are in `.codex-design/observability-acceptance/`.
+
+- **Claude Code, claude-haiku-5-5/low, run 9cfea175.**
+  - Attempt 0 took 207.8 s. It used 60,695 output tokens and cost USD 0.0366 as reported by the provider. It went through **3 format retries**, all with the same error: `StructuredOutput was called with input that could not be parsed as JSON`. The rejected payloads were 40,414, 39,897 and 23,387 bytes. In the end the model returned a single operation with the summary "Parcial".
+  - The composition repair proposed 58 operations, but composition QA rejected them (`quality.incomplete`). Nothing was committed.
+  - This is the first direct evidence of why Haiku fails in the official adapter: it emits invalid or truncated JSON in very large structured payloads.
+- **Codex CLI, gpt-6-luna/low, run 378ccba8.** It took 204.9 s, used 26,203 input and 11,141 output tokens, and Codex reported no cost. It committed 43 operations. The geometry review failed with horizontal overflow at 375 px and text overlap at 768 px, and passed at 1440 px. The replay took 43 steps and ended on revision 1; a video was recorded.
+- **Earlier API-only run, gpt-6-luna/low.** It returned an empty batch with 41 output tokens. That run led to recording `responseSummary`.
+
+Lint, strict types, build, 454 tests and 15 browser tests passed. One test is flaky under full-suite load (`claude-session-catalog`, "timed-out auth checks", ENOENT on a temp file); it predates this change and passes when run alone.
+
+Still open:
+- a successful Claude run that replays to its committed revision (task 4.2);
+- capture of the full rejected `StructuredOutput` input, so a truncation or escape cause can be told apart;
+- the editor shell's fixed 900 px minimum width, which overflows at tablet and mobile widths.
