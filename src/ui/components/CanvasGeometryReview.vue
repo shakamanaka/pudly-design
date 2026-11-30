@@ -43,6 +43,12 @@ function fail(message: string) {
 
 type TextBox = { nodeId: string; bounds: DOMRect; rects: DOMRect[] };
 
+/** Shrinks a Range rect vertically to one line box around its center when the font extents exceed the line height. */
+function lineBox(rect: DOMRect, lineHeight: number): DOMRect {
+  if (!Number.isFinite(lineHeight) || lineHeight <= 0 || rect.height <= lineHeight) return rect;
+  return new DOMRect(rect.left, rect.top + (rect.height - lineHeight) / 2, rect.width, lineHeight);
+}
+
 function overlaps(a: DOMRect, b: DOMRect) {
   return Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1
     && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
@@ -82,6 +88,9 @@ function inspect(width: number): GeometryIssue[] {
     const textBox = text.getBoundingClientRect();
     const range = document.createRange();
     range.selectNodeContents(text);
+    // Overlap compares line boxes, not font ascender/descender extents: a tight display line-height (below 1) makes
+    // Range boxes of stacked text touch although the lines are laid out apart.
+    const lineHeight = Number.parseFloat(getComputedStyle(text).lineHeight);
     const bounds = range.getBoundingClientRect();
     const rects: DOMRect[] = [];
     // Pre-wrap preserves hanging spaces at a line break. Their Range boxes can
@@ -95,7 +104,7 @@ function inspect(width: number): GeometryIssue[] {
         throw new Error('The geometry review exceeded its bounded text-measurement limit; review is incomplete.');
       }
       for (const rect of parts) {
-        if (rect.width > 0 && rect.height > 0) rects.push(rect);
+        if (rect.width > 0 && rect.height > 0) rects.push(lineBox(rect, lineHeight));
       }
     }
 

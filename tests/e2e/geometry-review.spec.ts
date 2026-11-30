@@ -15,7 +15,7 @@ function layout(width: number, height: number, x = 0, y = 0): Layout {
   };
 }
 
-type TextFixture = { id: string; text: string; x: number; y: number; width: number; height: number; fontSize: number; responsive?: ResponsiveRule[] };
+type TextFixture = { id: string; text: string; x: number; y: number; width: number; height: number; fontSize: number; lineHeight?: number; responsive?: ResponsiveRule[] };
 
 async function createFixture(page: Page, name: string, textNodes: TextFixture[]) {
   const created = await page.request.post('/api/project/new', { headers: { origin }, data: { name } });
@@ -27,7 +27,7 @@ async function createFixture(page: Page, name: string, textNodes: TextFixture[])
   const root = { ...createNodeBase(`${name}_root`, 'Page root'), kind: 'frame' as const, layout: rootLayout };
   const nodes = textNodes.map(item => ({
     ...createNodeBase(item.id, item.id), kind: 'text' as const, text: item.text,
-    layout: layout(item.width, item.height, item.x, item.y), textStyle: { fontSize: px(item.fontSize), weight: 500, lineHeight: 1.2 },
+    layout: layout(item.width, item.height, item.x, item.y), textStyle: { fontSize: px(item.fontSize), weight: 500, lineHeight: item.lineHeight ?? 1.2 },
     responsive: item.responsive ?? [],
   }));
   const response = await page.request.post('/api/operations', {
@@ -143,6 +143,17 @@ test('browser layout review acknowledges a safe page and preserves its saved des
   expect(result.success).toBe(true);
   expect(result.message).toBeUndefined();
   await expectProjectPreserved(page, saved);
+});
+
+test('stacked display lines with a tight line-height are not reported as overlapping', async ({ page }) => {
+  // Line boxes are 6px apart; the font ascender/descender extents of the 60px headline would reach into the subtitle.
+  const saved = await createFixture(page, 'geometry_tight', [
+    { id: 'tight_headline', text: 'EXPLORA', x: 24, y: 32, width: 320, height: 51, fontSize: 60, lineHeight: 0.85 },
+    { id: 'tight_subtitle', text: 'TRES DIAS', x: 24, y: 89, width: 320, height: 26, fontSize: 20, lineHeight: 1.3 },
+  ]);
+  const result = await recoverAndAcknowledge(page, saved);
+  expect(result.message).toBeUndefined();
+  expect(result.success).toBe(true);
 });
 
 test('a scoped component edit bypasses full-page geometry review', async ({ page }) => {
