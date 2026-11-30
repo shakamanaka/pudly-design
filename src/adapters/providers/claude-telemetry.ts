@@ -1,10 +1,46 @@
-import type { ProviderTelemetry } from '../../domain/types.js';
-import { MAX_FORMAT_RETRY_COUNT } from '../../domain/run-record.js';
+import type { ProviderPayloadDiagnostic, ProviderTelemetry } from '../../domain/types.js';
+import { MAX_FORMAT_RETRY_COUNT, MAX_FORMAT_RETRY_PAYLOADS, MAX_PAYLOAD_CONTEXT_CHARS, MAX_PAYLOAD_ERROR_CHARS, MAX_PAYLOAD_TAIL_CHARS } from '../../domain/run-record.js';
 import { compactTelemetry, pickUsage, reportedNumber, reportedSessionId } from './shared.js';
 
 const STRUCTURED_OUTPUT_TOOL = 'StructuredOutput';
 const MAX_RETRY_MESSAGES = 10;
 const MAX_RETRY_MESSAGE_CHARS = 500;
+/** Streamed StructuredOutput input is kept per tool_use block only up to this size; larger blocks are counted, not stored. */
+export const MAX_PAYLOAD_CAPTURE_BYTES = 2 * 1024 * 1024;
+
+/** Memory bound across attempts: diagnostics keep at most 10 payloads, so later attempts need no capture. */
+const MAX_CAPTURED_ATTEMPTS = 20;
+
+type PayloadCapture = { chunks: string[]; storedBytes: number; totalBytes: number; truncated: boolean };
+
+function appendPartial(capture: PayloadCapture, partial: string): void {
+  const bytes = Buffer.byteLength(partial, 'utf8');
+  capture.totalBytes += bytes;
+  if (capture.truncated || capture.storedBytes + bytes > MAX_PAYLOAD_CAPTURE_BYTES) { capture.truncated = true; return; }
+  capture.chunks.push(partial);
+  capture.storedBytes += bytes;
+}
+
+/** Bounded diagnostic for one rejected attempt: size, parse error and position, a window around it, and the tail. */
+export function diagnosePayload(capture: PayloadCapture, rejection: string): ProviderPayloadDiagnostic | undefined {
+  if (capture.totalBytes === 0) return undefined;
+  const raw = capture.chunks.join('');
+  const tail = raw.slice(-MAX_PAYLOAD_TAIL_CHARS);
+  const base = { bytes: capture.totalBytes, tail };
+  if (capture.truncated) return { ...base, error: `Payload exceeded the ${MAX_PAYLOAD_CAPTURE_BYTES} byte capture limit; only its prefix was kept.`, context: raw.slice(0, MAX_PAYLOAD_CONTEXT_CHARS), tail: '' };
+  try {
+    JSON.parse(raw);
+    const reason = rejection.trim().replace(/\s+/g, ' ') || 'Structured output was rejected.';
+    return { ...base, error: `Payload is valid JSON but was rejected: ${reason}`.slice(0, MAX_PAYLOAD_ERROR_CHARS), context: raw.slice(0, MAX_PAYLOAD_CONTEXT_CHARS) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const reported = /position (\d+)/.exec(message)?.[1];
+    const position = reported === undefined ? undefined : Math.min(Number(reported), raw.length);
+    // The window sits mostly before the error, where an early-closed bracket shows.
+    const start = position === undefined ? 0 : Math.max(0, position - Math.floor(MAX_PAYLOAD_CONTEXT_CHARS * 2 / 3));
+    return { ...base, error: message.slice(0, MAX_PAYLOAD_ERROR_CHARS), ...(position === undefined ? {} : { position }), context: raw.slice(start, start + MAX_PAYLOAD_CONTEXT_CHARS) };
+  }
+}
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -29,6 +65,9 @@ export function parseClaudeTelemetry(stdout: string, wallClockMs?: number): Prov
   // acknowledgement never matters. The first attempt is not a retry.
   const attemptIds: string[] = [];
   const results = new Map<string, { text: string; isError: boolean }>();
+  // Partial messages (--include-partial-messages) stream each tool input as input_json_delta, keyed by block index within a message.
+  const captures = new Map<string, PayloadCapture>();
+  let blocks = new Map<number, PayloadCapture>();
   let result: Record<string, unknown> | undefined;
   for (const line of stdout.split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -36,7 +75,21 @@ export function parseClaudeTelemetry(stdout: string, wallClockMs?: number): Prov
     try { parsed = JSON.parse(line); } catch { continue; }
     const event = asRecord(parsed);
     if (!event) continue;
-    if (event.type === 'assistant') {
+    if (event.type === 'stream_event') {
+      const inner = asRecord(event.event);
+      if (inner?.type === 'message_start') blocks = new Map();
+      else if (inner?.type === 'content_block_start' && typeof inner.index === 'number') {
+        const block = asRecord(inner.content_block);
+        if (block?.type === 'tool_use' && block.name === STRUCTURED_OUTPUT_TOOL && typeof block.id === 'string' && (captures.has(block.id) || captures.size < MAX_CAPTURED_ATTEMPTS)) {
+          const capture: PayloadCapture = captures.get(block.id) ?? { chunks: [], storedBytes: 0, totalBytes: 0, truncated: false };
+          captures.set(block.id, capture); blocks.set(inner.index, capture);
+        }
+      } else if (inner?.type === 'content_block_delta' && typeof inner.index === 'number') {
+        const delta = asRecord(inner.delta);
+        const capture = blocks.get(inner.index);
+        if (capture && delta?.type === 'input_json_delta' && typeof delta.partial_json === 'string') appendPartial(capture, delta.partial_json);
+      }
+    } else if (event.type === 'assistant') {
       for (const block of contentBlocks(event)) {
         if (block.type === 'tool_use' && block.name === STRUCTURED_OUTPUT_TOOL && typeof block.id === 'string' && !attemptIds.includes(block.id)) attemptIds.push(block.id);
       }
@@ -50,11 +103,16 @@ export function parseClaudeTelemetry(stdout: string, wallClockMs?: number): Prov
   const exhausted = result?.subtype === 'error_max_structured_output_retries';
   const retryCount = Math.min(exhausted ? attempts : Math.max(attempts - 1, 0), MAX_FORMAT_RETRY_COUNT);
   const messages: string[] = [];
+  const payloads: ProviderPayloadDiagnostic[] = [];
   attemptIds.forEach((id, position) => {
     const outcome = results.get(id);
     if (!outcome || messages.length >= MAX_RETRY_MESSAGES) return;
     // A rejection is an explicit error, or any result that was followed by another attempt.
-    if (outcome.isError || position < attempts - 1) messages.push((outcome.text.trim() || 'Structured output was rejected.').slice(0, MAX_RETRY_MESSAGE_CHARS));
+    if (!(outcome.isError || position < attempts - 1)) return;
+    messages.push((outcome.text.trim() || 'Structured output was rejected.').slice(0, MAX_RETRY_MESSAGE_CHARS));
+    const capture = captures.get(id);
+    const diagnostic = capture && payloads.length < MAX_FORMAT_RETRY_PAYLOADS ? diagnosePayload(capture, outcome.text) : undefined;
+    if (diagnostic) payloads.push(diagnostic);
   });
   const usageSource = asRecord(result?.usage);
   const usage = pickUsage(usageSource, {
@@ -70,6 +128,6 @@ export function parseClaudeTelemetry(stdout: string, wallClockMs?: number): Prov
     ...(providerDurationMs !== undefined ? { providerDurationMs } : {}),
     ...(wallClockMs !== undefined ? { wallClockMs } : {}),
     ...(providerSessionId !== undefined ? { providerSessionId } : {}),
-    ...(retryCount > 0 ? { formatRetries: { count: retryCount, messages } } : {}),
+    ...(retryCount > 0 ? { formatRetries: { count: retryCount, messages, ...(payloads.length > 0 ? { payloads } : {}) } } : {}),
   });
 }

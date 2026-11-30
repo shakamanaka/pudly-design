@@ -16,6 +16,11 @@ export const MAX_RESPONSE_SUMMARY_CHARS = 4_000;
 export const MAX_FORMAT_RETRY_COUNT = 10_000;
 export const MAX_FORMAT_RETRY_MESSAGES = 10;
 export const MAX_FORMAT_RETRY_MESSAGE_CHARS = 500;
+export const MAX_FORMAT_RETRY_PAYLOADS = 10;
+export const MAX_PAYLOAD_ERROR_CHARS = 500;
+export const MAX_PAYLOAD_CONTEXT_CHARS = 240;
+export const MAX_PAYLOAD_TAIL_CHARS = 160;
+const MAX_PAYLOAD_BYTES = 1_073_741_824;
 export const MAX_ISSUES_PER_VIEWPORT = 20;
 export const RENDER_REVIEW_WIDTHS: readonly number[] = [375, 768, 1440];
 export const GEOMETRY_ISSUE_CODES: readonly string[] = ['text-overlap', 'text-overflow', 'horizontal-overflow'];
@@ -121,6 +126,20 @@ function timestampField(value: unknown, path: string, diagnostics: Diagnostic[])
   if (typeof value !== 'string' || value.length > 100 || Number.isNaN(Date.parse(value))) addDiagnostic(diagnostics, 'run-record.timestamp', 'Expected a valid timestamp.', path);
 }
 
+function checkPayloadDiagnostics(value: unknown, path: string, diagnostics: Diagnostic[]): void {
+  if (!Array.isArray(value) || value.length > MAX_FORMAT_RETRY_PAYLOADS) { addDiagnostic(diagnostics, 'run-record.retries-payloads', `At most ${MAX_FORMAT_RETRY_PAYLOADS} payload diagnostics are kept.`, path); return; }
+  value.forEach((entry, index) => {
+    const at = `${path}[${index}]`;
+    if (!isRecord(entry)) { addDiagnostic(diagnostics, 'run-record.retries-payload', 'A payload diagnostic must be an object.', at); return; }
+    if (!hasOnlyKeys(entry, ['bytes', 'error', 'position', 'context', 'tail'], at, diagnostics)) return;
+    nonNegativeNumber(entry.bytes, `${at}.bytes`, diagnostics, MAX_PAYLOAD_BYTES);
+    if (entry.position !== undefined) nonNegativeNumber(entry.position, `${at}.position`, diagnostics, MAX_PAYLOAD_BYTES);
+    for (const [key, limit] of [['error', MAX_PAYLOAD_ERROR_CHARS], ['context', MAX_PAYLOAD_CONTEXT_CHARS], ['tail', MAX_PAYLOAD_TAIL_CHARS]] as const) {
+      if (typeof entry[key] !== 'string' || entry[key].length > limit) addDiagnostic(diagnostics, 'run-record.retries-payload', `${key} must be a string of at most ${limit} characters.`, `${at}.${key}`);
+    }
+  });
+}
+
 function checkTelemetry(value: unknown, path: string, diagnostics: Diagnostic[]): void {
   if (!isRecord(value)) { addDiagnostic(diagnostics, 'run-record.telemetry-shape', 'Telemetry must be an object.', path); return; }
   if (!hasOnlyKeys(value, ['usage', 'costUsd', 'providerDurationMs', 'wallClockMs', 'providerSessionId', 'formatRetries'], path, diagnostics)) return;
@@ -135,10 +154,11 @@ function checkTelemetry(value: unknown, path: string, diagnostics: Diagnostic[])
   if (value.formatRetries !== undefined) {
     const retries = value.formatRetries;
     if (!isRecord(retries)) { addDiagnostic(diagnostics, 'run-record.retries-shape', 'formatRetries must be an object.', `${path}.formatRetries`); return; }
-    if (!hasOnlyKeys(retries, ['count', 'messages'], `${path}.formatRetries`, diagnostics)) return;
+    if (!hasOnlyKeys(retries, ['count', 'messages', 'payloads'], `${path}.formatRetries`, diagnostics)) return;
     if (!isNonNegativeInteger(retries.count) || retries.count > MAX_FORMAT_RETRY_COUNT) addDiagnostic(diagnostics, 'run-record.retries-count', 'Retry count must be a bounded non-negative integer.', `${path}.formatRetries.count`);
     if (!Array.isArray(retries.messages) || retries.messages.length > MAX_FORMAT_RETRY_MESSAGES) addDiagnostic(diagnostics, 'run-record.retries-messages', `At most ${MAX_FORMAT_RETRY_MESSAGES} retry messages are kept.`, `${path}.formatRetries.messages`);
     else retries.messages.forEach((message, index) => { if (typeof message !== 'string' || message.length > MAX_FORMAT_RETRY_MESSAGE_CHARS) addDiagnostic(diagnostics, 'run-record.retries-message', `Retry messages must be strings of at most ${MAX_FORMAT_RETRY_MESSAGE_CHARS} characters.`, `${path}.formatRetries.messages[${index}]`); });
+    if (retries.payloads !== undefined) checkPayloadDiagnostics(retries.payloads, `${path}.formatRetries.payloads`, diagnostics);
   }
 }
 

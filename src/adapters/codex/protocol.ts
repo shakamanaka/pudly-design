@@ -1,5 +1,5 @@
 import { createNodeBase } from "../../domain/defaults";
-import type { CodingAgentResponse, ConstraintSet, DesignNode, Layout, Operation, OperationType, ResponsiveRule, SemanticStyle } from "../../domain/types";
+import type { CodingAgentResponse, ConstraintSet, DesignNode, Diagnostic, Layout, Operation, OperationType, ResponsiveRule, SemanticStyle } from "../../domain/types";
 
 const MAX_OPERATIONS = 500;
 const MAX_SUMMARY_CHARS = 4_000;
@@ -10,51 +10,80 @@ export class AgentProtocolError extends Error {
 }
 
 type Schema = Record<string, unknown>;
+export type SchemaMode = "strict" | "relaxed";
+export type ResponseSchemaOptions = { mode?: SchemaMode };
+
 const str: Schema = { type: "string" };
 const nonEmpty: Schema = { type: "string", minLength: 1 };
 const num: Schema = { type: "number" };
 const integer: Schema = { type: "integer", minimum: 0 };
 const bool: Schema = { type: "boolean" };
 const nullable = (schema: Schema): Schema => ({ anyOf: [schema, { type: "null" }] });
-const obj = (properties: Record<string, Schema>): Schema => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
 const arr = (items: Schema): Schema => ({ type: "array", items });
 const enumeration = (...values: string[]): Schema => ({ type: "string", enum: values });
-const measure: Schema = { anyOf: [obj({ kind: enumeration("literal"), value: num, unit: enumeration("px") }), obj({ kind: enumeration("token"), tokenId: nonEmpty })] };
-const sizing: Schema = { anyOf: [obj({ kind: enumeration("fixed"), value: measure }), obj({ kind: enumeration("hug"), min: nullable(measure), max: nullable(measure) }), obj({ kind: enumeration("fill"), min: nullable(measure), max: nullable(measure) })] };
-const layout: Schema = obj({
-  mode: enumeration("horizontal", "vertical", "free"), position: nullable(obj({ x: num, y: num })), width: sizing, height: sizing,
-  align: enumeration("start", "center", "end", "stretch"), justify: enumeration("start", "center", "end", "space-between"), gap: measure,
-  padding: obj({ top: measure, right: measure, bottom: measure, left: measure }),
-});
-const color: Schema = { anyOf: [obj({ kind: enumeration("literal"), value: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" } }), obj({ kind: enumeration("token"), tokenId: nonEmpty })] };
-const style: Schema = obj({ fill: nullable(color), textColor: nullable(color), radius: nullable(measure), opacity: nullable({ type: "number", minimum: 0, maximum: 1 }), shadowTokenId: nullable(nonEmpty) });
-const textStyle: Schema = obj({ typographyTokenId: nullable(nonEmpty), fontSize: nullable(measure), weight: nullable(num), lineHeight: nullable(num), align: nullable(enumeration("start", "center", "end")) });
-const constraints: Schema = obj({ left: nullable(measure), right: nullable(measure), top: nullable(measure), bottom: nullable(measure), centerX: nullable(bool), centerY: nullable(bool) });
-const partialPadding: Schema = obj({ top: nullable(measure), right: nullable(measure), bottom: nullable(measure), left: nullable(measure) });
-const partialLayout: Schema = obj({ mode: nullable(enumeration("horizontal", "vertical", "free")), position: nullable(obj({ x: num, y: num })), width: nullable(sizing), height: nullable(sizing), align: nullable(enumeration("start", "center", "end", "stretch")), justify: nullable(enumeration("start", "center", "end", "space-between")), gap: nullable(measure), padding: nullable(partialPadding) });
-const responsive: Schema = arr(obj({ id: nonEmpty, breakpointTokenId: nonEmpty, priority: num, overrides: obj({ layout: nullable(partialLayout), visible: nullable(bool) }) }));
-const propertyValue: Schema = { anyOf: [str, num, bool, obj({ kind: enumeration("token"), tokenId: nonEmpty })] };
-const propertyEntries: Schema = arr(obj({ key: nonEmpty, value: propertyValue }));
-const overrideEntries: Schema = arr(obj({ key: nonEmpty, value: obj({ text: nullable(str), visible: nullable(bool), style: nullable(style), textStyle: nullable(textStyle) }) }));
-const slotEntries: Schema = arr(obj({ key: nonEmpty, value: arr(nonEmpty) }));
-const viewBox: Schema = obj({ x: num, y: num, width: num, height: num });
 
-const createBase = { id: nonEmpty, name: nonEmpty, pageId: nonEmpty, parentId: nullable(nonEmpty), index: integer, layout: nullable(layout), style: nullable(style), visible: bool, constraints, responsive };
-const createWireSchema: Schema = { anyOf: [
-  obj({ type: enumeration("node.create"), kind: enumeration("frame"), ...createBase }),
-  obj({ type: enumeration("node.create"), kind: enumeration("group"), ...createBase }),
-  obj({ type: enumeration("node.create"), kind: enumeration("text"), ...createBase, text: nullable(str), textStyle: nullable(textStyle) }),
-  obj({ type: enumeration("node.create"), kind: enumeration("vector"), ...createBase, pathData: { type: "string", minLength: 1, maxLength: 8192 }, viewBox }),
-  obj({ type: enumeration("node.create"), kind: enumeration("component-instance"), ...createBase, componentId: nonEmpty, variantId: nonEmpty, propertyOverrides: propertyEntries, nodeOverrides: overrideEntries, slotChildren: slotEntries }),
-] };
-const operationSchemas: Record<OperationType, Schema> = {
-  "node.create": createWireSchema,
-  "node.delete": obj({ type: enumeration("node.delete"), nodeId: nonEmpty, mode: enumeration("subtree", "reject-if-children") }),
-  "node.move": obj({ type: enumeration("node.move"), nodeId: nonEmpty, parentId: nullable(nonEmpty), pageId: nonEmpty, index: integer }),
-  "property.set": obj({ type: enumeration("property.set"), nodeId: nonEmpty, change: obj({ property: enumeration("name", "text", "visible", "variantId", "propertyOverrides"), value: { anyOf: [str, bool, propertyEntries] } }) }),
-  "layout.set": obj({ type: enumeration("layout.set"), nodeId: nonEmpty, value: layout }),
-  "style.set": obj({ type: enumeration("style.set"), nodeId: nonEmpty, value: style }),
-};
+/** Object member that strict mode requires (nullable for `opt`, plain for `dflt`) and relaxed mode lets the provider omit. */
+class Optional { constructor(readonly schema: Schema, readonly nullableInStrict: boolean) {} }
+const opt = (schema: Schema): Optional => new Optional(schema, true);
+const dflt = (schema: Schema): Optional => new Optional(schema, false);
+
+function buildOperationSchemas(mode: SchemaMode): Record<OperationType, Schema> {
+  const obj = (properties: Record<string, Schema | Optional>): Schema => {
+    const members: Record<string, Schema> = {}; const required: string[] = [];
+    for (const [key, member] of Object.entries(properties)) {
+      if (!(member instanceof Optional)) { members[key] = member; required.push(key); }
+      else if (mode === "strict") { members[key] = member.nullableInStrict ? nullable(member.schema) : member.schema; required.push(key); }
+      else members[key] = member.schema;
+    }
+    return { type: "object", properties: members, ...(required.length > 0 ? { required } : {}), additionalProperties: false };
+  };
+  const literalMeasure = obj({ kind: enumeration("literal"), value: num, unit: enumeration("px") });
+  const tokenReference = obj({ kind: enumeration("token"), tokenId: nonEmpty });
+  // A bare number is a pixel literal. Padding additionally accepts one measure for all four sides.
+  const measureForms = [num, literalMeasure, tokenReference];
+  const measure: Schema = { anyOf: measureForms };
+  const sizing: Schema = { anyOf: [obj({ kind: enumeration("fixed"), value: measure }), obj({ kind: enumeration("hug"), min: opt(measure), max: opt(measure) }), obj({ kind: enumeration("fill"), min: opt(measure), max: opt(measure) })] };
+  const position = obj({ x: num, y: num });
+  const padding: Schema = { anyOf: [...measureForms, obj({ top: measure, right: measure, bottom: measure, left: measure })] };
+  const layout: Schema = obj({
+    mode: enumeration("horizontal", "vertical", "free"), position: opt(position), width: sizing, height: sizing,
+    align: enumeration("start", "center", "end", "stretch"), justify: enumeration("start", "center", "end", "space-between"), gap: measure, padding,
+  });
+  const color: Schema = { anyOf: [obj({ kind: enumeration("literal"), value: { type: "string", pattern: "^#[0-9A-Fa-f]{6}$" } }), tokenReference] };
+  const style: Schema = obj({ fill: opt(color), textColor: opt(color), radius: opt(measure), opacity: opt({ type: "number", minimum: 0, maximum: 1 }), shadowTokenId: opt(nonEmpty) });
+  const textStyle: Schema = obj({ typographyTokenId: opt(nonEmpty), fontSize: opt(measure), weight: opt(num), lineHeight: opt(num), align: opt(enumeration("start", "center", "end")) });
+  const constraints: Schema = obj({ left: opt(measure), right: opt(measure), top: opt(measure), bottom: opt(measure), centerX: opt(bool), centerY: opt(bool) });
+  const partialPadding: Schema = { anyOf: [...measureForms, obj({ top: opt(measure), right: opt(measure), bottom: opt(measure), left: opt(measure) })] };
+  const partialLayout: Schema = obj({ mode: opt(enumeration("horizontal", "vertical", "free")), position: opt(position), width: opt(sizing), height: opt(sizing), align: opt(enumeration("start", "center", "end", "stretch")), justify: opt(enumeration("start", "center", "end", "space-between")), gap: opt(measure), padding: opt(partialPadding) });
+  const responsive: Schema = arr(obj({ id: nonEmpty, breakpointTokenId: nonEmpty, priority: num, overrides: obj({ layout: opt(partialLayout), visible: opt(bool) }) }));
+  const propertyValue: Schema = { anyOf: [str, num, bool, tokenReference] };
+  const propertyEntries: Schema = arr(obj({ key: nonEmpty, value: propertyValue }));
+  const overrideEntries: Schema = arr(obj({ key: nonEmpty, value: obj({ text: opt(str), visible: opt(bool), style: opt(style), textStyle: opt(textStyle) }) }));
+  const slotEntries: Schema = arr(obj({ key: nonEmpty, value: arr(nonEmpty) }));
+  const viewBox: Schema = obj({ x: num, y: num, width: num, height: num });
+
+  const createBase = { id: nonEmpty, name: nonEmpty, pageId: nonEmpty, parentId: opt(nonEmpty), index: integer, layout: opt(layout), style: opt(style), visible: dflt(bool), constraints: dflt(constraints), responsive: dflt(responsive) };
+  // Text content is required for a text node, so relaxed mode keeps it a plain required string.
+  const textContent: Schema = mode === "strict" ? nullable(str) : str;
+  const createWireSchema: Schema = { anyOf: [
+    obj({ type: enumeration("node.create"), kind: enumeration("frame"), ...createBase }),
+    obj({ type: enumeration("node.create"), kind: enumeration("group"), ...createBase }),
+    obj({ type: enumeration("node.create"), kind: enumeration("text"), ...createBase, text: textContent, textStyle: opt(textStyle) }),
+    obj({ type: enumeration("node.create"), kind: enumeration("vector"), ...createBase, pathData: { type: "string", minLength: 1, maxLength: 8192 }, viewBox }),
+    obj({ type: enumeration("node.create"), kind: enumeration("component-instance"), ...createBase, componentId: nonEmpty, variantId: nonEmpty, propertyOverrides: dflt(propertyEntries), nodeOverrides: dflt(overrideEntries), slotChildren: dflt(slotEntries) }),
+  ] };
+  return {
+    "node.create": createWireSchema,
+    "node.delete": obj({ type: enumeration("node.delete"), nodeId: nonEmpty, mode: enumeration("subtree", "reject-if-children") }),
+    "node.move": obj({ type: enumeration("node.move"), nodeId: nonEmpty, parentId: opt(nonEmpty), pageId: nonEmpty, index: integer }),
+    "property.set": obj({ type: enumeration("property.set"), nodeId: nonEmpty, change: obj({ property: enumeration("name", "text", "visible", "variantId", "propertyOverrides"), value: { anyOf: [str, bool, propertyEntries] } }) }),
+    "layout.set": obj({ type: enumeration("layout.set"), nodeId: nonEmpty, value: layout }),
+    "style.set": obj({ type: enumeration("style.set"), nodeId: nonEmpty, value: style }),
+  };
+}
+const operationSchemasByMode: Partial<Record<SchemaMode, Record<OperationType, Schema>>> = {};
+function operationSchemas(mode: SchemaMode): Record<OperationType, Schema> { return (operationSchemasByMode[mode] ??= buildOperationSchemas(mode)); }
+
 
 /** Reuse provider-supported $defs/$ref nodes to keep the strict schema compact. */
 function compactSchema(root: Schema): Schema {
@@ -85,13 +114,19 @@ function compactSchema(root: Schema): Schema {
   return { ...(rewrite(root, true) as Schema), $defs: definitions };
 }
 
-/** Strict Structured Outputs schema: operation values are objects, never JSON-in-strings. */
-export function buildResponseSchema(capabilities: readonly OperationType[]): Record<string, unknown> {
+/**
+ * Structured Outputs schema: operation values are objects, never JSON-in-strings.
+ * `strict` (Codex) requires every property; `relaxed` (Claude Code, MiniMax) lets nullable optional members be omitted.
+ */
+export function buildResponseSchema(capabilities: readonly OperationType[], options: ResponseSchemaOptions = {}): Record<string, unknown> {
+  const mode = options.mode ?? "strict";
   const supported = [...new Set(capabilities)];
   if (supported.length === 0) throw new AgentProtocolError("protocol.capability", "At least one operation capability must be negotiated.");
-  const variants = supported.map((capability) => operationSchemas[capability]).filter((schema): schema is Schema => schema !== undefined);
+  const schemas = operationSchemas(mode);
+  const variants = supported.map((capability) => schemas[capability]).filter((schema): schema is Schema => schema !== undefined);
   if (variants.length !== supported.length) throw new AgentProtocolError("protocol.capability", "Cannot build a response schema for an unsupported operation capability.");
-  return compactSchema(obj({ operations: arr({ anyOf: variants }), summary: { type: "string", maxLength: MAX_SUMMARY_CHARS } }));
+  const root: Schema = { type: "object", properties: { operations: arr({ anyOf: variants }), summary: { type: "string", maxLength: MAX_SUMMARY_CHARS } }, required: ["operations", "summary"], additionalProperties: false };
+  return compactSchema(root);
 }
 
 function fail(code: string, message: string): never { throw new AgentProtocolError(code, message); }
@@ -280,6 +315,123 @@ function compileCreate(value: Record<string, unknown>, at: string): Operation {
   return { type: "node.create", node: node as unknown as DesignNode, pageId, ...(parentId === undefined ? {} : { parentId }), index: value.index as number };
 }
 
+// ---- Wire normalization: compact and relaxed provider forms become the strict verbose shape the checks below expect. ----
+const SIDES = ["top", "right", "bottom", "left"] as const;
+const LAYOUT_KEYS = ["mode", "position", "width", "height", "align", "justify", "gap", "padding"] as const;
+const STYLE_KEYS = ["fill", "textColor", "radius", "opacity", "shadowTokenId"] as const;
+const TEXT_STYLE_KEYS = ["typographyTokenId", "fontSize", "weight", "lineHeight", "align"] as const;
+const CONSTRAINT_KEYS = ["left", "right", "top", "bottom", "centerX", "centerY"] as const;
+/** Fills omitted nullable members with null so an omitted member and an explicit null normalize identically. */
+function withNulls(value: unknown, keys: readonly string[]): unknown {
+  if (!record(value)) return value;
+  const out: Record<string, unknown> = { ...value };
+  for (const key of keys) if (!Object.hasOwn(out, key)) out[key] = null;
+  return out;
+}
+function mapKeys(value: unknown, keys: readonly string[], map: (item: unknown) => unknown): unknown {
+  if (!record(value)) return value;
+  const out: Record<string, unknown> = { ...value };
+  for (const key of keys) if (Object.hasOwn(out, key)) out[key] = map(out[key]);
+  return out;
+}
+/** A bare number is a pixel literal; objects, null and invalid values are left for the checks to judge. */
+function wireMeasure(value: unknown): unknown { return typeof value === "number" ? { kind: "literal", value, unit: "px" } : value; }
+function wirePadding(value: unknown, partial: boolean): unknown {
+  if (typeof value === "number" || (record(value) && Object.hasOwn(value, "kind"))) return Object.fromEntries(SIDES.map((side) => [side, wireMeasure(structuredClone(value))]));
+  return mapKeys(partial ? withNulls(value, SIDES) : value, SIDES, wireMeasure);
+}
+function wireSizing(value: unknown): unknown {
+  if (!record(value)) return value;
+  if (value.kind === "fixed") return mapKeys(value, ["value"], wireMeasure);
+  if (value.kind === "hug" || value.kind === "fill") return mapKeys(withNulls(value, ["min", "max"]), ["min", "max"], wireMeasure);
+  return value;
+}
+function wireLayout(value: unknown, partial = false): unknown {
+  const filled = withNulls(value, partial ? LAYOUT_KEYS : ["position"]);
+  return mapKeys(mapKeys(mapKeys(filled, ["width", "height"], wireSizing), ["gap"], wireMeasure), ["padding"], (padding) => wirePadding(padding, partial));
+}
+function wireStyle(value: unknown): unknown { return mapKeys(withNulls(value, STYLE_KEYS), ["radius"], wireMeasure); }
+function wireTextStyle(value: unknown): unknown { return mapKeys(withNulls(value, TEXT_STYLE_KEYS), ["fontSize"], wireMeasure); }
+function wireConstraints(value: unknown): unknown { return mapKeys(withNulls(value === undefined ? {} : value, CONSTRAINT_KEYS), ["left", "right", "top", "bottom"], wireMeasure); }
+function wireResponsive(value: unknown): unknown {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return value;
+  return value.map((entry) => {
+    if (!record(entry) || !record(entry.overrides)) return entry;
+    return { ...entry, overrides: mapKeys(withNulls(entry.overrides, ["layout", "visible"]), ["layout"], (layout) => wireLayout(layout, true)) };
+  });
+}
+function wireNodeOverrides(value: unknown): unknown {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return value;
+  return value.map((entry) => mapKeys(entry, ["value"], (override) => mapKeys(mapKeys(withNulls(override, ["text", "visible", "style", "textStyle"]), ["style"], wireStyle), ["textStyle"], wireTextStyle)));
+}
+function wireCreate(raw: Record<string, unknown>): Record<string, unknown> {
+  const out = withNulls(raw, ["parentId", "layout", "style"]) as Record<string, unknown>;
+  if (!Object.hasOwn(out, "visible")) out.visible = true;
+  out.constraints = wireConstraints(out.constraints);
+  out.responsive = wireResponsive(out.responsive);
+  out.layout = wireLayout(out.layout);
+  out.style = wireStyle(out.style);
+  if (out.kind === "text") out.textStyle = wireTextStyle(Object.hasOwn(out, "textStyle") ? out.textStyle : null);
+  if (out.kind === "component-instance") {
+    if (!Object.hasOwn(out, "propertyOverrides")) out.propertyOverrides = [];
+    if (!Object.hasOwn(out, "slotChildren")) out.slotChildren = [];
+    out.nodeOverrides = wireNodeOverrides(out.nodeOverrides);
+  }
+  return out;
+}
+function normalizeWire(type: OperationType, raw: Record<string, unknown>): Record<string, unknown> {
+  if (type === "node.create") return wireCreate(raw);
+  if (type === "node.move") return withNulls(raw, ["parentId"]) as Record<string, unknown>;
+  if (type === "layout.set") return mapKeys(raw, ["value"], (value) => wireLayout(value)) as Record<string, unknown>;
+  if (type === "style.set") return mapKeys(raw, ["value"], wireStyle) as Record<string, unknown>;
+  return raw;
+}
+
+function compileOperation(raw: unknown, at: string, allowed: ReadonlySet<OperationType>): Operation {
+  if (!record(raw)) fail("protocol.operation_shape", `${at} must be an object.`);
+  const type = strField(raw.type, `${at}.type`, true) as OperationType;
+  if (!allowed.has(type)) fail("protocol.capability", `${at} uses an operation outside the negotiated capabilities.`);
+  const item = normalizeWire(type, raw);
+  if (type === "node.create") return compileCreate(item, at);
+  if (type === "node.delete") { exact(item, ["type", "nodeId", "mode"], at); strField(item.nodeId, `${at}.nodeId`, true); if (item.mode !== "subtree" && item.mode !== "reject-if-children") fail("protocol.shape", `${at}.mode is invalid.`); return item as unknown as Operation; }
+  if (type === "node.move") { exact(item, ["type", "nodeId", "parentId", "pageId", "index"], at); strField(item.nodeId, `${at}.nodeId`, true); strField(item.pageId, `${at}.pageId`, true); if (item.parentId !== null) strField(item.parentId, `${at}.parentId`, true); if (!Number.isSafeInteger(item.index) || (item.index as number) < 0) fail("protocol.shape", `${at}.index must be a non-negative safe integer.`); const { parentId, ...rest } = item; return { ...rest, ...(parentId === null ? {} : { parentId }) } as unknown as Operation; }
+  if (type === "property.set") {
+    exact(item, ["type", "nodeId", "change"], at); strField(item.nodeId, `${at}.nodeId`, true);
+    if (!record(item.change)) fail("protocol.shape", `${at}.change must be an object.`);
+    exact(item.change, ["property", "value"], `${at}.change`);
+    const property = strField(item.change.property, `${at}.change.property`, true);
+    if (!["name", "text", "visible", "variantId", "propertyOverrides"].includes(property)) fail("protocol.shape", `${at}.change.property is unsupported.`);
+    if (property === "visible" ? typeof item.change.value !== "boolean" : property === "propertyOverrides" ? !Array.isArray(item.change.value) : typeof item.change.value !== "string") fail("protocol.shape", `${at}.change.value has the wrong type.`);
+    const change = property === "propertyOverrides" ? { property, value: entries(item.change.value, `${at}.change.value`, (v, p) => {
+      if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return;
+      if (!record(v)) fail("protocol.shape", `${p} must be a property value.`);
+      exact(v, ["kind", "tokenId"], p);
+      if (v.kind !== "token") fail("protocol.shape", `${p}.kind must be token.`);
+      strField(v.tokenId, `${p}.tokenId`, true);
+    }) } : item.change;
+    return { type, nodeId: item.nodeId, change } as unknown as Operation;
+  }
+  if (type === "layout.set") { exact(item, ["type", "nodeId", "value"], at); strField(item.nodeId, `${at}.nodeId`, true); checkLayout(item.value, `${at}.value`); return { ...item, value: lowerLayout(item.value) } as unknown as Operation; }
+  if (type === "style.set") { exact(item, ["type", "nodeId", "value"], at); strField(item.nodeId, `${at}.nodeId`, true); checkStyle(item.value, `${at}.value`); return { ...item, value: lowerStyle(item.value) } as unknown as Operation; }
+  fail("protocol.capability", `${at} uses an unsupported operation capability.`);
+}
+
+export type WireOperationResult = { ok: true; operation: Operation } | { ok: false; diagnostics: [Diagnostic, ...Diagnostic[]] };
+/**
+ * Normalizes one wire operation (compact measures, omitted optional members) to a canonical Operation, or reports
+ * a diagnostic instead of throwing. Used by whole-response parsing and by incremental (live) consumers.
+ */
+export function normalizeWireOperation(raw: unknown, capabilities: readonly OperationType[], index = 0): WireOperationResult {
+  const at = `operations[${index}]`;
+  try { return { ok: true, operation: compileOperation(raw, at, new Set(capabilities)) }; }
+  catch (error) {
+    if (!(error instanceof AgentProtocolError)) throw error;
+    return { ok: false, diagnostics: [{ code: error.code, message: error.message, severity: "error", operationIndex: index, path: at }] };
+  }
+}
+
 export function parseAgentResponse(value: unknown, capabilities: readonly OperationType[]): CodingAgentResponse {
   if (!record(value)) fail("protocol.response_shape", "Codex final response must be a plain JSON object.");
   exact(value, ["operations", "summary"], "response");
@@ -288,33 +440,5 @@ export function parseAgentResponse(value: unknown, capabilities: readonly Operat
   let serialized: string; try { serialized = JSON.stringify(value); } catch { fail("protocol.response_shape", "Codex response is not serializable JSON."); }
   if (Buffer.byteLength(serialized!, "utf8") > MAX_RESPONSE_BYTES) fail("protocol.response_limit", "Codex response exceeds the 1 MB protocol limit.");
   const allowed = new Set<OperationType>(capabilities);
-  const operations = value.operations.map((item, index): Operation => {
-    const at = `operations[${index}]`;
-    if (!record(item)) fail("protocol.operation_shape", `${at} must be an object.`);
-    const type = strField(item.type, `${at}.type`, true) as OperationType;
-    if (!allowed.has(type)) fail("protocol.capability", `${at} uses an operation outside the negotiated capabilities.`);
-    if (type === "node.create") return compileCreate(item, at);
-    if (type === "node.delete") { exact(item, ["type", "nodeId", "mode"], at); strField(item.nodeId, `${at}.nodeId`, true); if (item.mode !== "subtree" && item.mode !== "reject-if-children") fail("protocol.shape", `${at}.mode is invalid.`); return item as unknown as Operation; }
-    if (type === "node.move") { exact(item, ["type", "nodeId", "parentId", "pageId", "index"], at); strField(item.nodeId, `${at}.nodeId`, true); strField(item.pageId, `${at}.pageId`, true); if (item.parentId !== null) strField(item.parentId, `${at}.parentId`, true); if (!Number.isSafeInteger(item.index) || (item.index as number) < 0) fail("protocol.shape", `${at}.index must be a non-negative safe integer.`); const { parentId, ...rest } = item; return { ...rest, ...(parentId === null ? {} : { parentId }) } as unknown as Operation; }
-    if (type === "property.set") {
-      exact(item, ["type", "nodeId", "change"], at); strField(item.nodeId, `${at}.nodeId`, true);
-      if (!record(item.change)) fail("protocol.shape", `${at}.change must be an object.`);
-      exact(item.change, ["property", "value"], `${at}.change`);
-      const property = strField(item.change.property, `${at}.change.property`, true);
-      if (!["name", "text", "visible", "variantId", "propertyOverrides"].includes(property)) fail("protocol.shape", `${at}.change.property is unsupported.`);
-      if (property === "visible" ? typeof item.change.value !== "boolean" : property === "propertyOverrides" ? !Array.isArray(item.change.value) : typeof item.change.value !== "string") fail("protocol.shape", `${at}.change.value has the wrong type.`);
-      const change = property === "propertyOverrides" ? { property, value: entries(item.change.value, `${at}.change.value`, (v, p) => {
-        if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return;
-        if (!record(v)) fail("protocol.shape", `${p} must be a property value.`);
-        exact(v, ["kind", "tokenId"], p);
-        if (v.kind !== "token") fail("protocol.shape", `${p}.kind must be token.`);
-        strField(v.tokenId, `${p}.tokenId`, true);
-      }) } : item.change;
-      return { type, nodeId: item.nodeId, change } as unknown as Operation;
-    }
-    if (type === "layout.set") { exact(item, ["type", "nodeId", "value"], at); strField(item.nodeId, `${at}.nodeId`, true); checkLayout(item.value, `${at}.value`); return { ...item, value: lowerLayout(item.value) } as unknown as Operation; }
-    if (type === "style.set") { exact(item, ["type", "nodeId", "value"], at); strField(item.nodeId, `${at}.nodeId`, true); checkStyle(item.value, `${at}.value`); return { ...item, value: lowerStyle(item.value) } as unknown as Operation; }
-    fail("protocol.capability", `${at} uses an unsupported operation capability.`);
-  });
-  return { operations, summary };
+  return { operations: value.operations.map((item, index) => compileOperation(item, `operations[${index}]`, allowed)), summary };
 }

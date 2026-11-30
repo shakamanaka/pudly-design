@@ -34,7 +34,7 @@ export class MiniMaxAdapter implements CodingAgent {
 
   async *execute(request: CodingAgentRequest, signal: AbortSignal): AsyncIterable<CodingAgentEvent> {
     if (!request.runId || this.runs.has(request.runId)) throw new ProviderAdapterError('Run ID is missing or already active.', 'run.duplicate');
-    const { prompt, capabilities, schema } = providerPrompt(request, 'MiniMax');
+    const { prompt, capabilities, schema } = providerPrompt(request, 'MiniMax', 'relaxed');
     const run: ActiveRun = { cancelRequested: signal.aborted, state: 'QUEUED', startedAt: new Date().toISOString() };
     this.runs.set(request.runId, run);
     yield lifecycleEvents(request.runId, 'QUEUED');
