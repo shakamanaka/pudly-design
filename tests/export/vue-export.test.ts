@@ -49,7 +49,7 @@ test('Vue export packages a portable app and keeps untrusted design text in JSON
   const expectedFiles = [
     'package.json', 'index.html', 'vite.config.js', 'src/main.ts', 'src/App.vue',
     'src/DesignNode.vue', 'src/design-rendering.ts', 'src/style.css',
-    'src/design-document.json', 'src/design-tree.json',
+    'src/design-document.json', 'src/design-tree.json', 'src/image-assets.ts',
   ];
   expect(result.artifacts.map((artifact) => artifact.name)).toEqual(expectedFiles);
   const packageContents = JSON.parse(findArtifact(result, 'package.json')) as { dependencies: Record<string, string>; devDependencies: Record<string, string>; scripts: Record<string, string> };
@@ -119,7 +119,7 @@ test('Vue export resolves a component from its definition, variant, binding, and
   expect(validateDocument(document).ok).toBe(true);
   const result = await new VueExporter().export(document);
   expect(result.status).toBe('partial');
-  expect(result.artifacts).toHaveLength(10);
+  expect(result.artifacts).toHaveLength(11);
   const tree = JSON.parse(findArtifact(result, 'src/design-tree.json')) as Array<{ roots: Array<Record<string, unknown>> }>;
   const renderedInstance = tree[0]!.roots[0]!;
   const instanceChildren = renderedInstance.children as Array<Record<string, unknown>>;

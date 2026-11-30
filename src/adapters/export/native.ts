@@ -1,7 +1,11 @@
 import { validateDocument } from '../../domain/index';
+import type { ImageBankReader } from '../../application/image-bank';
+import { usedBankImages } from './image-bank-usage';
 import type { DesignDocument, DesignExporter, ExportResult, FidelityEntry } from '../../domain/index';
 
 export class NativeExporter implements DesignExporter {
+  constructor(private readonly imageBank?: ImageBankReader) {}
+
   async export(document: DesignDocument): Promise<ExportResult> {
     const parsed = validateDocument(document);
     if (!parsed.ok) return { target: 'native', status: 'failed', artifacts: [], fidelity: [], diagnostics: parsed.diagnostics };
@@ -13,9 +17,10 @@ export class NativeExporter implements DesignExporter {
     for (const component of Object.values(document.components)) {
       for (const field of Object.keys(component)) fidelity.push({ feature: `component:${component.id}:${field}`, status: 'preserved', severity: 'info' });
     }
+    const imageBank = usedBankImages(parsed.value, this.imageBank).map(({ assetId, entry, sha256 }) => ({ id: assetId, license: entry.license, creator: entry.creator, sourceUrl: entry.sourceUrl, sha256 }));
     return {
       target: 'native', status: 'succeeded', diagnostics: [],
-      artifacts: [{ name: 'design.codex.json', mimeType: 'application/json', encoding: 'utf8', contents: JSON.stringify(parsed.value, null, 2) }],
+      artifacts: [{ name: 'design.codex.json', mimeType: 'application/json', encoding: 'utf8', contents: JSON.stringify(imageBank.length ? { ...parsed.value, imageBank } : parsed.value, null, 2) }],
       fidelity,
     };
   }

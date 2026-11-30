@@ -30,7 +30,10 @@ export type LocalApiService = Pick<ProjectService,
   "cancelRun" | "acknowledgeRender" | "undo" | "redo" | "snapshot" | "restore" | "export"
 > & Partial<Pick<ProjectService, "listProjects" | "previewProject" | "openProject" | "removeProject" | "getRunPrompt" | "getRunReplay" | "getRunDraft">>;
 
-export type RouterOptions = { staticDirectory?: string; maxBodyBytes?: number; providers?: ProviderConnectionService; port?: number };
+/** Read-only view of the verified image bank used by the routes. */
+export interface ImageBankRoutes { catalog(): readonly object[]; readFile(file: string): Uint8Array | undefined }
+export type RouterOptions = { staticDirectory?: string; maxBodyBytes?: number; providers?: ProviderConnectionService; port?: number; imageBank?: ImageBankRoutes };
+const IMAGE_FILE_ROUTE = /^\/image-bank\/files\/([a-z0-9-]{1,40}\.jpg)$/;
 
 function sendJson(response: ServerResponse, status: number, value: unknown): void {
   const body = JSON.stringify(value);
@@ -213,6 +216,9 @@ export function createLocalApiHandler(service: LocalApiService, options: RouterO
             sendJson(response, 200, { deleted: true, project: await service.removeProject(id) }); return;
           }
         }
+        if (request.method === "GET" && pathname === "/api/image-bank") {
+          sendJson(response, 200, { images: options.imageBank?.catalog() ?? [] }); return;
+        }
         if (request.method === "GET" && pathname === "/api/capabilities") {
           sendJson(response, 200, service.getCapabilities()); return;
         }
@@ -350,6 +356,19 @@ export function createLocalApiHandler(service: LocalApiService, options: RouterO
           : applicationError(error).body;
         sendJson(response, status, body);
       }
+      return;
+    }
+    if (pathname.startsWith("/image-bank/")) {
+      const match = IMAGE_FILE_ROUTE.exec(pathname);
+      const bytes = match && (request.method === "GET" || request.method === "HEAD") ? options.imageBank?.readFile(match[1]!) : undefined;
+      if (!bytes) { sendJson(response, 404, errorBody("file.not_found", "File was not found.")); return; }
+      response.writeHead(200, {
+        "content-type": "image/jpeg",
+        "content-length": bytes.byteLength,
+        "cache-control": "public, max-age=31536000, immutable",
+        "x-content-type-options": "nosniff",
+      });
+      if (request.method === "HEAD") response.end(); else response.end(Buffer.from(bytes));
       return;
     }
     if (staticRoot && await serveStatic(request, response, staticRoot)) return;

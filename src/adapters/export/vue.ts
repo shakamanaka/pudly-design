@@ -2,6 +2,9 @@ import {
   resolveComponentInstance,
   validateDocument,
 } from '../../domain/index';
+import type { ImageBankReader } from '../../application/image-bank';
+import { attributionMarkdown, bytesToBase64, usedBankImages } from './image-bank-usage';
+import type { UsedBankImage } from './image-bank-usage';
 import type {
   ComponentInstanceNode,
   DesignDocument,
@@ -84,6 +87,7 @@ button { color: inherit; font: inherit; }
 .export-node { min-width: 0; max-width: 100%; }
 .export-node--text { white-space: pre-wrap; }
 .export-node--frame, .export-node--group, .export-node--component-instance { flex-shrink: 0; }
+.export-node__photo { display: block; width: 100%; height: 100%; max-width: 100%; border-radius: inherit; }
 .export-node__image, .export-node__icon { display: grid; width: 100%; height: 100%; min-height: 32px; place-items: center; overflow: hidden; color: #667085; border: 1px dashed #aeb4bf; background: rgb(127 137 153 / 8%); font-size: 11px; text-align: center; }
 .export-node__vector { display: block; width: 100%; height: 100%; overflow: visible; }
 @media (max-width: 600px) { .export-canvas { padding: 12px; } .export-header { padding-inline: 12px; } }
@@ -138,6 +142,7 @@ const designNodeVue = `<script setup lang="ts">
 import { computed } from 'vue';
 import { nodeStyle, resolveResponsive } from './design-rendering';
 import type { VueRenderNode } from './design-rendering';
+import { imageAssets } from './image-assets';
 
 const props = defineProps<{
   node: VueRenderNode;
@@ -159,6 +164,15 @@ const style = computed(() => nodeStyle(props.node, resolved.value.layout, props.
     :style="style"
   >
     <span v-if="node.kind === 'text'">{{ node.text }}</span>
+    <img
+      v-else-if="node.kind === 'image' && imageAssets[node.assetId]"
+      class="export-node__photo"
+      :src="imageAssets[node.assetId]"
+      :alt="node.name"
+      :style="{ objectFit: node.fit }"
+      loading="eager"
+      decoding="async"
+    >
     <div
       v-else-if="node.kind === 'image'"
       class="export-node__image"
@@ -414,7 +428,7 @@ function createRenderPages(document: DesignDocument): VueRenderPage[] {
   });
 }
 
-function fidelityFor(document: DesignDocument): FidelityEntry[] {
+function fidelityFor(document: DesignDocument, embedded: ReadonlySet<string> = new Set()): FidelityEntry[] {
   const entries: FidelityEntry[] = [
     { feature: 'semantic-document', status: 'preserved', severity: 'info' },
     { feature: 'page-order-and-names', status: 'preserved', severity: 'info' },
@@ -429,8 +443,8 @@ function fidelityFor(document: DesignDocument): FidelityEntry[] {
     ...(fallback ? { fallback } : {}),
   });
   for (const node of Object.values(document.nodes)) {
-    const visualUnsupported = node.kind === 'image' || node.kind === 'icon';
-    const fallback = node.kind === 'image'
+    const visualUnsupported = (node.kind === 'image' && !embedded.has(node.assetId)) || node.kind === 'icon';
+    const fallback = node.kind === 'image' && !embedded.has(node.assetId)
       ? 'The document contains an asset ID but no asset bytes; the exported app shows an accessible placeholder.'
       : node.kind === 'icon'
         ? 'The document contains an icon library/name but no icon library asset; the exported app shows the icon name.'
@@ -449,12 +463,12 @@ function fidelityFor(document: DesignDocument): FidelityEntry[] {
   for (const definition of Object.values(document.components)) {
     for (const template of Object.values(definition.templateNodes)) {
       const feature = `component-template:${definition.id}:${template.templateNodeId}`;
-      const unsupported = template.kind === 'image' || template.kind === 'icon';
+      const unsupported = (template.kind === 'image' && !embedded.has(template.assetId)) || template.kind === 'icon';
       entries.push({
         feature: `${feature}:node:${template.kind}`,
         status: unsupported ? 'degraded' : 'preserved',
         severity: unsupported ? 'warning' : 'info',
-        ...(template.kind === 'image'
+        ...(template.kind === 'image' && !embedded.has(template.assetId)
           ? { fallback: 'The component template contains an asset ID but no asset bytes; the exported app shows an accessible placeholder.' }
           : template.kind === 'icon'
             ? { fallback: 'The component template contains an icon library/name but no icon library asset; the exported app shows the icon name.' }
@@ -476,7 +490,12 @@ function fidelityFor(document: DesignDocument): FidelityEntry[] {
   return entries;
 }
 
-function artifacts(document: DesignDocument, pages: VueRenderPage[]): ExportArtifact[] {
+function imageAssetsTs(images: readonly UsedBankImage[]): string {
+  const rows = images.map(({ assetId, entry }) => `  ${JSON.stringify(assetId)}: new URL('./assets/image-bank/${entry.file}', import.meta.url).href,`);
+  return `export const imageAssets: Record<string, string> = {\n${rows.join('\n')}${rows.length ? '\n' : ''}};\n`;
+}
+
+function artifacts(document: DesignDocument, pages: VueRenderPage[], images: readonly UsedBankImage[]): ExportArtifact[] {
   const json = (value: unknown) => JSON.stringify(value, null, 2);
   return [
     { name: 'package.json', mimeType: 'application/json', encoding: 'utf8', contents: `${json(packageJson)}\n` },
@@ -489,16 +508,22 @@ function artifacts(document: DesignDocument, pages: VueRenderPage[]): ExportArti
     { name: 'src/style.css', mimeType: 'text/css', encoding: 'utf8', contents: styleCss },
     { name: 'src/design-document.json', mimeType: 'application/json', encoding: 'utf8', contents: `${json(document)}\n` },
     { name: 'src/design-tree.json', mimeType: 'application/json', encoding: 'utf8', contents: `${json(pages)}\n` },
+    { name: 'src/image-assets.ts', mimeType: 'text/typescript', encoding: 'utf8', contents: imageAssetsTs(images) },
+    ...images.map(({ entry, bytes }): ExportArtifact => ({ name: `src/assets/image-bank/${entry.file}`, mimeType: 'image/jpeg', encoding: 'base64', contents: bytesToBase64(bytes) })),
+    ...(images.length ? [{ name: 'ATTRIBUTION.md', mimeType: 'text/markdown', encoding: 'utf8' as const, contents: attributionMarkdown(images) }] : []),
   ];
 }
 
 export class VueExporter implements DesignExporter {
+  constructor(private readonly imageBank?: ImageBankReader) {}
+
   async export(document: DesignDocument): Promise<ExportResult> {
     const parsed = validateDocument(document);
     if (!parsed.ok) return { target: 'vue', status: 'failed', artifacts: [], fidelity: [], diagnostics: parsed.diagnostics };
     try {
-      const fidelity = fidelityFor(parsed.value);
-      const generated = artifacts(parsed.value, createRenderPages(parsed.value));
+      const images = usedBankImages(parsed.value, this.imageBank);
+      const fidelity = fidelityFor(parsed.value, new Set(images.map(image => image.assetId)));
+      const generated = artifacts(parsed.value, createRenderPages(parsed.value), images);
       const degraded = fidelity.filter((entry) => entry.status !== 'preserved');
       return {
         target: 'vue',

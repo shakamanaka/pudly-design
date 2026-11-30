@@ -9,6 +9,10 @@ export default defineConfig({
         target: `http://127.0.0.1:${process.env.PUDLY_PORT ?? '5174'}`,
         changeOrigin: true,
       },
+      '/image-bank': {
+        target: `http://127.0.0.1:${process.env.PUDLY_PORT ?? '5174'}`,
+        changeOrigin: true,
+      },
     },
   },
 });

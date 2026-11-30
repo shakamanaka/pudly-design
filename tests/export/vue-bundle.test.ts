@@ -30,7 +30,7 @@ test('Vue ZIP preserves runnable paths and includes source graph plus fidelity r
   expect(Object.keys(archive)).toEqual(expect.arrayContaining([
     'package.json', 'index.html', 'vite.config.js', 'src/main.ts', 'src/App.vue',
     'src/DesignNode.vue', 'src/design-rendering.ts', 'src/style.css',
-    'src/design-document.json', 'src/design-tree.json', 'fidelity-report.json',
+    'src/design-document.json', 'src/design-tree.json', 'src/image-assets.ts', 'fidelity-report.json',
   ]));
   expect(JSON.parse(strFromU8(archive['src/design-document.json']!))).toMatchObject({ name: 'Bundle sample' });
   expect(JSON.parse(strFromU8(archive['src/design-tree.json']!))[0].roots[0].text).toBe('Portable text');

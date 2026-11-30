@@ -13,11 +13,12 @@ import { BundledExporter } from '../src/adapters/export/bundle';
 import { LocalDesignPersistence } from "../src/adapters/persistence/local-files";
 import { LocalAgentRunStore } from "../src/adapters/persistence/local-run-store";
 import { LocalRunArtifactStore } from "../src/adapters/persistence/local-run-artifacts";
+import { LocalImageBank } from "../src/adapters/image-bank/local-image-bank";
 import { ProjectService } from "../src/application/project-service";
 import { createLocalApiHandler, DEFAULT_LOCAL_PORT } from "./router";
 import { ProviderSelectionRequiredAgent } from "../src/adapters/providers/selection-required-agent";
 
-export type LocalServerOptions = { dataDirectory?: string; staticDirectory?: string; providers?: ProviderConnectionService; port?: number };
+export type LocalServerOptions = { dataDirectory?: string; staticDirectory?: string; providers?: ProviderConnectionService; port?: number; imageBankDirectory?: string };
 
 /** Resolve the listen port: explicit option, then PUDLY_PORT, then 5174. */
 export function resolvePort(option?: number, env: string | undefined = process.env.PUDLY_PORT): number {
@@ -50,17 +51,20 @@ export async function openProviderRegistry(dataDirectory: string): Promise<Provi
 export async function startServer(options: LocalServerOptions = {}): Promise<ReturnType<typeof createServer>> {
   const port = resolvePort(options.port);
   const root = process.cwd();
-  const dataDirectory = options.dataDirectory ?? join(root, ".codex-design", "projects");
+  // PUDLY_DATA_DIR selects a separate library (for example a clean demo library) without touching the default one.
+  const dataDirectory = options.dataDirectory ?? (process.env.PUDLY_DATA_DIR?.trim() ? resolve(process.env.PUDLY_DATA_DIR.trim()) : join(root, ".codex-design", "projects"));
   const persistence = new LocalDesignPersistence(dataDirectory);
   const providers = options.providers ?? await openProviderRegistry(join(dataDirectory, "provider-connections"));
   const agent = new ProviderSelectionRequiredAgent();
   const runsDirectory = join(dataDirectory, "runs");
   const service = await ProjectService.open(persistence, agent, new LocalAgentRunStore(runsDirectory), providers, new LocalRunArtifactStore(runsDirectory));
-  service.registerExporter("native", new NativeExporter());
+  const imageBank = new LocalImageBank(options.imageBankDirectory ?? join(fileURLToPath(new URL("..", import.meta.url)), "image-bank"));
+  service.setImageBank(imageBank);
+  service.registerExporter("native", new NativeExporter(imageBank));
   service.registerExporter("figma", new FigmaExporter());
-  service.registerExporter('vue', new BundledExporter(new VueExporter(), 'pudly-vue.zip'));
+  service.registerExporter('vue', new BundledExporter(new VueExporter(imageBank), 'pudly-vue.zip'));
   const dist = options.staticDirectory ?? join(root, "dist");
-  const server = createServer(createLocalApiHandler(service, { ...(existsSync(dist) ? { staticDirectory: dist } : {}), providers, port }));
+  const server = createServer(createLocalApiHandler(service, { ...(existsSync(dist) ? { staticDirectory: dist } : {}), providers, port, imageBank }));
   await new Promise<void>((resolveListen, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => {
