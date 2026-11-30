@@ -6,7 +6,7 @@
 - Pudly abierto en Chrome (pestaña) y en una ventana tipo app (`--app`), las dos sobre `http://localhost:5174`.
 - En *Model & connection*: **Claude Code · Sonnet 5.5 · Low**, verificada con *Test connection*.
 - El prompt v3 en el portapapeles.
-- El proyecto de respaldo **«NIEBLA ALTA · Ensayo 3»** (revisión 2, ya con el botón) abierto en la ventana de app.
+- Proyectos de respaldo: **«NIEBLA ALTA ENSAYO 4»** (corrida completa de hoy, 136 operaciones) y **«NIEBLA ALTA · Ensayo 3»** (ya con el botón «VER PROGRAMA»). Deja uno abierto en la ventana de app.
 
 ---
 
@@ -60,6 +60,7 @@ Señalar las zonas: capas a la izquierda, canvas al centro, inspector a la derec
 
 | Corrida | Modelo | Resultado | Tiempo | Costo |
 | --- | --- | --- | --- | --- |
+| **Ensayo 4, prompt v3 (30-nov, 14:33)** | **Sonnet 5.5 low** | **136 operaciones al primer intento** | **170 s** | **USD 0,41** |
 | **Ensayo 3, prompt v3 (30-nov)** | **Sonnet 5.5 low** | **132 operaciones al primer intento. Revisión del navegador aprobada en 375, 768 y 1440 px. Primer borrador a los 45 s.** | **171 s** | **USD 0,37** |
 | Edición IA: botón en el hero | Sonnet 5.5 low | 3 operaciones dentro de la selección | 9 s | USD 0,10 |
 | Edición IA: franja TALLERES (Cuenta 2) | Sonnet 5.5 low | 4 operaciones: borra y recrea el bloque anclado abajo | 7 s | USD 0,10 |
@@ -71,5 +72,5 @@ Los ensayos 1 y 2 del prompt v3 encontraron dos fallos del producto: el texto de
 ## Si algo falla en vivo
 
 - **La revisión de composición o del navegador marca algo:** abrir **Runs** y mostrar el hallazgo concreto y el intento de reparación. Así es como el sistema se niega a dar por bueno un diseño roto.
-- **El proveedor no responde o tarda demasiado:** pasar a la ventana de app con «NIEBLA ALTA · Ensayo 3» y seguir desde "Panel Runs".
+- **El proveedor no responde o tarda demasiado:** pasar a la ventana de app con «ENSAYO 4» o «Ensayo 3» y seguir desde "Panel Runs".
 - **Vas justo de tiempo:** no esperes a que termine. Sigue con Runs y la edición sobre «Ensayo 3» y vuelve a la corrida al final.
