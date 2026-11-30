@@ -1,0 +1,465 @@
+<title>Pudly Design</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,500..900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one reading column with wide bands; the pipeline is the page's spine, drawn as stacked stages. */
+:root {
+  --paper: #f5f6f8;
+  --surface: #ffffff;
+  --ink: #15171c;
+  --muted: #5b6070;
+  --line: #dcdfe6;
+  --accent: #5a49d6;
+  --accent-soft: #ebe8fb;
+  --heat: #d9572c;
+  --code-bg: #eef0f4;
+  --ok: #1f7a4d;
+  --display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #111318; --surface: #191c23; --ink: #eceef3; --muted: #a2a7b6; --line: #2b2f3a;
+    --accent: #a093ff; --accent-soft: #252140; --heat: #f08458; --code-bg: #1e2129; --ok: #5cc794;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #111318; --surface: #191c23; --ink: #eceef3; --muted: #a2a7b6; --line: #2b2f3a;
+  --accent: #a093ff; --accent-soft: #252140; --heat: #f08458; --code-bg: #1e2129; --ok: #5cc794;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--paper); color: var(--ink); font-family: var(--body); font-size: 16px; line-height: 1.6; }
+.wrap { max-width: 1080px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: clamp(3rem, 9vw, 6.5rem); font-weight: 900; font-stretch: 78%; line-height: 0.92; text-transform: uppercase; }
+h2 { font-size: clamp(1.7rem, 3.6vw, 2.4rem); font-weight: 800; font-stretch: 85%; line-height: 1.05; text-transform: uppercase; }
+h3 { font-size: 1.1rem; font-weight: 700; line-height: 1.25; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+code, .mono { font-family: var(--mono); font-size: 0.86em; }
+code { background: var(--code-bg); padding: 0.1em 0.35em; border-radius: 4px; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+header.hero { border-bottom: 1px solid var(--line); }
+header.hero .wrap { padding-block: 3.5rem 2.5rem; display: grid; gap: 1.5rem; }
+.hero .lede { font-size: 1.2rem; line-height: 1.5; max-width: 60ch; }
+.hero .lede strong { color: var(--accent); }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); margin-top: 0.5rem; }
+.fact { background: var(--surface); padding: 0.9rem 1rem; display: grid; gap: 0.15rem; }
+.fact b { font-family: var(--display); font-size: 1.7rem; font-weight: 800; font-stretch: 85%; line-height: 1; font-variant-numeric: tabular-nums; }
+.fact span { font-size: 0.82rem; color: var(--muted); line-height: 1.35; }
+
+nav.toc { border-bottom: 1px solid var(--line); background: var(--surface); }
+nav.toc .wrap { padding-block: 0.75rem; display: flex; flex-wrap: wrap; gap: 0.4rem 1.1rem; font-size: 0.88rem; }
+nav.toc a { color: var(--muted); text-decoration: none; }
+nav.toc a:hover { color: var(--accent); }
+
+section { border-bottom: 1px solid var(--line); }
+section > .wrap { padding-block: 3rem; display: grid; gap: 1.5rem; }
+.sec-head { display: grid; gap: 0.6rem; }
+
+/* Pipeline */
+.pipe { display: grid; gap: 0; counter-reset: stage; }
+.stage { display: grid; grid-template-columns: 3rem 1fr; gap: 1rem; position: relative; padding-bottom: 1.25rem; }
+.stage::before { counter-increment: stage; content: counter(stage); font-family: var(--display); font-weight: 800; font-size: 1.1rem; width: 2.4rem; height: 2.4rem; display: grid; place-items: center; border: 2px solid var(--accent); color: var(--accent); background: var(--surface); border-radius: 50%; z-index: 1; }
+.stage::after { content: ""; position: absolute; left: calc(1.2rem - 1px); top: 2.4rem; bottom: 0; width: 2px; background: var(--line); }
+.stage:last-child::after { display: none; }
+.stage > div { min-width: 0; display: grid; gap: 0.3rem; padding-top: 0.35rem; }
+.stage p { color: var(--muted); }
+.stage.core::before { background: var(--accent); color: var(--surface); }
+.fanout { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.3rem; }
+.chip { font-family: var(--mono); font-size: 0.78rem; border: 1px solid var(--line); background: var(--surface); padding: 0.2rem 0.55rem; border-radius: 999px; white-space: nowrap; }
+.chip.hot { border-color: var(--heat); color: var(--heat); }
+
+/* Layers */
+.layers { display: grid; gap: 0.6rem; }
+.layer { display: grid; grid-template-columns: minmax(130px, 200px) 1fr; gap: 1rem; background: var(--surface); border: 1px solid var(--line); padding: 1rem 1.1rem; }
+.layer > * { min-width: 0; }
+.layer .name { display: grid; gap: 0.2rem; align-content: start; }
+.layer .name b { font-family: var(--display); font-weight: 800; font-stretch: 85%; text-transform: uppercase; font-size: 1.05rem; }
+.layer.domain { border-left: 4px solid var(--accent); }
+.layer p { color: var(--muted); font-size: 0.95rem; }
+.files { font-family: var(--mono); font-size: 0.76rem; color: var(--muted); margin-top: 0.35rem; line-height: 1.7; }
+.rule { background: var(--accent-soft); border: 1px solid var(--accent); padding: 0.9rem 1.1rem; font-size: 0.95rem; }
+
+/* Two-col blocks */
+.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem; align-items: start; }
+.split > * { min-width: 0; }
+pre { margin: 0; background: var(--code-bg); border: 1px solid var(--line); padding: 1rem; overflow-x: auto; font-family: var(--mono); font-size: 0.8rem; line-height: 1.55; }
+pre .k { color: var(--accent); }
+pre .s { color: var(--heat); }
+pre .c { color: var(--muted); }
+
+table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+.tablebox { overflow-x: auto; border: 1px solid var(--line); background: var(--surface); }
+th, td { text-align: left; padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1rem; }
+.card { background: var(--surface); border: 1px solid var(--line); padding: 1.1rem; display: grid; gap: 0.45rem; align-content: start; }
+.card p { font-size: 0.93rem; color: var(--muted); }
+.tag { justify-self: start; font-family: var(--mono); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; padding: 0.1rem 0.45rem; border: 1px solid currentColor; }
+.tag.ok { color: var(--ok); }
+.tag.partial { color: var(--heat); }
+
+ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.35rem; }
+ul.plain li { max-width: 70ch; }
+
+.compare { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; }
+.metric { display: grid; gap: 0.3rem; }
+.metric .bars { display: grid; gap: 4px; }
+.bar { height: 10px; background: var(--line); position: relative; }
+.bar i { position: absolute; inset: 0 auto 0 0; background: var(--muted); }
+.bar.new i { background: var(--accent); }
+.metric small { color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; }
+
+footer .wrap { padding-block: 2rem 3rem; color: var(--muted); font-size: 0.85rem; }
+
+@media (max-width: 560px) {
+  .layer { grid-template-columns: 1fr; gap: 0.4rem; }
+  .stage { grid-template-columns: 2.6rem 1fr; gap: 0.7rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  nav.toc a { transition: color 120ms; }
+}
+</style>
+
+<header class="hero">
+  <div class="wrap">
+    <span class="eyebrow">Semillero · estado al 30 de noviembre de 2026 · rama run-observability</span>
+    <h1>Pudly<br>Design</h1>
+    <p class="lede">Pudly convierte una petición en lenguaje natural en un <strong>documento de diseño editable</strong>. El modelo no dibuja ni escribe HTML: propone <strong>operaciones tipadas</strong>, y la aplicación las valida, las aplica de forma atómica y las versiona. El canvas, la exportación a Vue y el plugin de Figma se derivan de ese documento.</p>
+    <div class="facts" role="list">
+      <div class="fact" role="listitem"><b>597</b><span>pruebas unitarias y de integración, más 20 de navegador</span></div>
+      <div class="fact" role="listitem"><b>16,3 k</b><span>líneas de TypeScript y Vue en el producto</span></div>
+      <div class="fact" role="listitem"><b>3</b><span>proveedores de IA: Claude Code, Codex y MiniMax</span></div>
+      <div class="fact" role="listitem"><b>104</b><span>fotos CC0 curadas a mano en el banco de imágenes</span></div>
+      <div class="fact" role="listitem"><b>15</b><span>cambios OpenSpec activos con trazabilidad a pruebas</span></div>
+    </div>
+  </div>
+</header>
+
+<nav class="toc" aria-label="Secciones">
+  <div class="wrap">
+    <a href="#flujo">Flujo</a>
+    <a href="#capas">Arquitectura</a>
+    <a href="#documento">Documento y operaciones</a>
+    <a href="#corrida">Una corrida</a>
+    <a href="#proveedores">Proveedores</a>
+    <a href="#calidad">Calidad de diseño</a>
+    <a href="#historial">Historial</a>
+    <a href="#exportar">Exportación</a>
+    <a href="#stack">Tecnologías</a>
+    <a href="#proceso">Proceso</a>
+    <a href="#estado">Estado</a>
+  </div>
+</nav>
+
+<main>
+<section id="flujo">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow">La idea central</span>
+      <h2>Un solo documento manda</h2>
+      <p>El <code>DesignDocument</code> es la fuente de verdad. Todo lo que ves (canvas, Vue, Figma) es una proyección de él. Ningún cambio lo toca directamente: todo pasa por un lote de operaciones validado contra la revisión actual.</p>
+    </div>
+    <div class="pipe">
+      <div class="stage"><div><h3>Petición</h3><p>Lenguaje natural, por ejemplo «diseña la página de NIEBLA ALTA con fotografía a sangre y titulares de cartel». Puede aplicar a toda la página o solo a una selección.</p></div></div>
+      <div class="stage"><div><h3>Brief de diseño</h3><p>La aplicación arma el contexto: sistema de diseño (tokens), reglas de dirección de arte, referencia de operaciones y las 40 fotos del banco más relevantes para la petición.</p></div></div>
+      <div class="stage"><div><h3>Proveedor de IA</h3><p>El modelo responde con un sobre JSON de operaciones. El esquema limita lo que puede proponer, incluidos los ids de foto permitidos.</p>
+        <div class="fanout"><span class="chip">Claude Code CLI</span><span class="chip">Codex app-server</span><span class="chip">MiniMax</span></div></div></div>
+      <div class="stage core"><div><h3>Validación y transacción atómica</h3><p>Cada operación se valida contra el documento y la revisión esperada. Si una falla, no se aplica ninguna. Un primer rechazo recibe una reparación con diagnósticos localizados.</p></div></div>
+      <div class="stage core"><div><h3>DesignDocument · revisión N+1</h3><p>Se guarda la nueva revisión, la entrada de historial (con operaciones inversas para Undo) y el registro de auditoría.</p></div></div>
+      <div class="stage"><div><h3>Proyecciones</h3><p>Se derivan del documento, nunca al revés.</p>
+        <div class="fanout"><span class="chip">Canvas Vue</span><span class="chip">Revisión en navegador 375 · 768 · 1440</span><span class="chip">Vue zip</span><span class="chip">Native JSON</span><span class="chip">Plugin de Figma</span></div></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="capas">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow">Arquitectura</span>
+      <h2>Capas con dependencias hacia adentro</h2>
+      <p>Es una arquitectura de puertos y adaptadores. El dominio es TypeScript puro; todo lo que toca red, disco, procesos o el navegador vive en adaptadores intercambiables.</p>
+    </div>
+    <div class="rule"><b>Regla dura:</b> el código de <code>src/domain</code> no importa Vue, APIs del navegador, <code>process</code>, el sistema de archivos ni MCP. Así el núcleo se prueba sin nada externo y los proveedores se pueden cambiar.</div>
+    <div class="layers">
+      <div class="layer domain">
+        <div class="name"><span class="eyebrow">src/domain</span><b>Dominio</b></div>
+        <div><p>Tipos del documento, nodos, tokens, operaciones y su validación, sobre del agente, registro de corridas, repetición de la construcción y política del sistema de diseño.</p>
+          <div class="files">types.ts · operations.ts · document.ts · envelope.ts · replay.ts · run-record.ts · default-system.ts · design-system-policy.ts</div></div>
+      </div>
+      <div class="layer">
+        <div class="name"><span class="eyebrow">src/application</span><b>Aplicación</b></div>
+        <div><p>Casos de uso. <code>ProjectService</code> orquesta corridas, reparación, commits, undo/redo, instantáneas y exportación. Aquí viven también el brief de diseño y las revisiones de calidad.</p>
+          <div class="files">project-service.ts · design-brief.ts · design-quality.ts · project-library.ts · image-bank.ts · integrity.ts</div></div>
+      </div>
+      <div class="layer">
+        <div class="name"><span class="eyebrow">src/adapters</span><b>Adaptadores</b></div>
+        <div><p>Proveedores de IA (Claude, Codex, MiniMax), transporte CLI y streaming, persistencia en archivos locales, banco de imágenes y los tres exportadores.</p>
+          <div class="files">providers/ · codex/ · persistence/ · image-bank/ · export/ (vue · native · figma · bundle)</div></div>
+      </div>
+      <div class="layer">
+        <div class="name"><span class="eyebrow">server/</span><b>Servidor local</b></div>
+        <div><p>Servidor HTTP en Node (puerto 5174) que expone una API JSON para proyectos, operaciones, corridas, historial, instantáneas, conexiones, banco de imágenes y exportación. También sirve el editor compilado.</p>
+          <div class="files">index.ts · router.ts · /api/project · /api/runs · /api/history/undo · /api/export · /api/image-bank</div></div>
+      </div>
+      <div class="layer">
+        <div class="name"><span class="eyebrow">src/ui</span><b>Editor</b></div>
+        <div><p>Aplicación Vue 3: capas, canvas, inspector, panel de corridas, borrador en vivo, reproductor de construcción, explorador de proyectos y conexiones de proveedor.</p>
+          <div class="files">CanvasNode.vue · InspectorPanel.vue · RunsPanel.vue · LiveBuildCanvas.vue · BuildReplayPlayer.vue · CanvasGeometryReview.vue · ProviderConnections.vue</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="documento">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow">Modelo de datos</span>
+      <h2>Documento, nodos y operaciones</h2>
+    </div>
+    <div class="split">
+      <div style="display:grid; gap:1rem">
+        <p>Un documento tiene páginas, un árbol de nodos y un sistema de diseño con tokens (color, tipografía, espaciado, radios). Los valores pueden ser literales o referencias a tokens.</p>
+        <div class="tablebox"><table>
+          <thead><tr><th>Nodo</th><th>Para qué</th></tr></thead>
+          <tbody>
+            <tr><td>frame</td><td>Contenedor con layout: fila, columna, retícula o libre (posición absoluta)</td></tr>
+            <tr><td>text</td><td>Texto con estilo tipográfico, incluida tipografía fluida</td></tr>
+            <tr><td>image</td><td>Foto del banco (<code>bank:&lt;id&gt;</code>) con ajuste cover, contain o fill</td></tr>
+            <tr><td>vector · icon</td><td>Geometría SVG e iconos de librería</td></tr>
+            <tr><td>group</td><td>Agrupación sin layout propio</td></tr>
+            <tr><td>component-instance</td><td>Instancia de componente con variantes y overrides</td></tr>
+          </tbody>
+        </table></div>
+        <p>Las seis operaciones posibles son <code>node.create</code>, <code>node.delete</code>, <code>node.move</code>, <code>property.set</code>, <code>layout.set</code> y <code>style.set</code>. Una operación solo se anuncia al modelo cuando está implementada y verificada.</p>
+      </div>
+      <div style="display:grid; gap:0.5rem">
+        <span class="eyebrow">Un lote, tal como lo propone el modelo</span>
+<pre><span class="c">// expectedRevision protege contra ediciones concurrentes</span>
+{ <span class="k">"expectedRevision"</span>: 1,
+  <span class="k">"operations"</span>: [
+    { <span class="k">"type"</span>: <span class="s">"node.create"</span>,
+      <span class="k">"parentId"</span>: <span class="s">"texto-hero"</span>, <span class="k">"index"</span>: 2,
+      <span class="k">"node"</span>: { <span class="k">"kind"</span>: <span class="s">"frame"</span>,
+        <span class="k">"name"</span>: <span class="s">"Botón VER PROGRAMA"</span>,
+        <span class="k">"layout"</span>: { <span class="k">"mode"</span>: <span class="s">"row"</span>, <span class="k">"padding"</span>: 16 },
+        <span class="k">"style"</span>: { <span class="k">"fill"</span>: { <span class="k">"kind"</span>: <span class="s">"token"</span>,
+                   <span class="k">"tokenId"</span>: <span class="s">"color.accent"</span> } } } },
+    { <span class="k">"type"</span>: <span class="s">"property.set"</span>,
+      <span class="k">"nodeId"</span>: <span class="s">"titular"</span>,
+      <span class="k">"change"</span>: { <span class="k">"text"</span>: <span class="s">"ESCUCHA EL VALLE"</span> } }
+  ] }</pre>
+        <p style="font-size:0.85rem; color:var(--muted)">Ejemplo simplificado. Todo o nada: si una operación es inválida, el lote completo se rechaza y el documento no cambia.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="corrida">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow">Ciclo de generación</span>
+      <h2>Qué pasa en una corrida</h2>
+      <p>Cifras reales del «Ensayo 4» de hoy: Sonnet 5.5 en esfuerzo low, 136 operaciones al primer intento, 2 min 50 s y USD 0,41 reportados por el proveedor.</p>
+    </div>
+    <div class="cards">
+      <div class="card"><h3>Borrador en vivo</h3><p>Las operaciones se analizan mientras el modelo las emite. A los ~45 s la página ya se arma en el canvas como <em>Live draft · not validated</em>.</p></div>
+      <div class="card"><h3>Validación y reparación</h3><p>Si la propuesta no valida, se reintenta una vez con los diagnósticos localizados (<code>$.nodes…</code>) para que el modelo corrija solo eso.</p></div>
+      <div class="card"><h3>Revisión de composición</h3><p>Antes del commit se buscan problemas de diseño: contraste, filas largas en tablet, páginas sin elementos visuales. Si hay hallazgos, hay un intento de reparación.</p></div>
+      <div class="card"><h3>Revisión en navegador</h3><p>Tras el commit, el editor monta la página fuera de pantalla a 375, 768 y 1440 px y mide desbordes de texto, solapamientos y desbordes horizontales.</p></div>
+      <div class="card"><h3>Registro de la corrida</h3><p>Se guardan intentos, fases, tokens por categoría, costo, duración y el prompt exacto. Se ve en el panel <b>Runs</b>.</p></div>
+      <div class="card"><h3>Replay build</h3><p>Reproduce la construcción operación por operación hasta la revisión guardada, con reproducir, pausar, velocidad y viewport.</p></div>
+    </div>
+    <p>Las ediciones con IA sobre una selección siguen el mismo camino, pero la aplicación impone el alcance: la corrida solo puede tocar los nodos seleccionados. En el ensayo, el botón «VER PROGRAMA» fueron 3 operaciones, 9 s y USD 0,10.</p>
+  </div>
+</section>
+
+<section id="proveedores">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow">Proveedores de IA</span>
+      <h2>Tres motores, un mismo contrato</h2>
+      <p>Cada proveedor es un adaptador que habla el mismo protocolo de operaciones. Se elige en <b>Model & connection</b>.</p>
+    </div>
+    <div class="tablebox"><table>
+      <thead><tr><th>Proveedor</th><th>Cómo se conecta</th><th>Detalles</th></tr></thead>
+      <tbody>
+        <tr><td>Claude Code</td><td>CLI <code>claude</code> con salida estructurada (StructuredOutput)</td><td>Suscripción o API key. Varias cuentas mediante perfiles <code>CLAUDE_CONFIG_DIR</code>: hoy «Prueba claude» (Team) y «Cuenta 2» (Pro), elegibles desde la interfaz.</td></tr>
+        <tr><td>Codex</td><td>Codex app-server con esquema estricto</td><td>Cuenta ChatGPT u OpenAI API key, con un home aislado y catálogo de modelos descubierto en vivo.</td></tr>
+        <tr><td>MiniMax</td><td>Adaptador HTTP</td><td>API key guardada en el almacén de secretos local.</td></tr>
+      </tbody>
+    </table></div>
+    <div class="sec-head" style="margin-top:0.5rem">
+      <h3>Formato compacto del protocolo (Claude Haiku, n = 6 por brazo)</h3>
+      <p style="color:var(--muted); font-size:0.93rem">Gris: formato anterior. Violeta: formato compacto. La caída de reintentos (4/6 a 1/6) todavía no es concluyente (p ≈ 0,24).</p>
+    </div>
+    <div class="compare">
+      <div class="metric"><span class="eyebrow">Tokens de salida (mediana)</span><div class="bars"><div class="bar"><i style="width:100%"></i></div><div class="bar new"><i style="width:33.8%"></i></div></div><small>46,5 k → 15,7 k</small></div>
+      <div class="metric"><span class="eyebrow">Duración</span><div class="bars"><div class="bar"><i style="width:100%"></i></div><div class="bar new"><i style="width:38.4%"></i></div></div><small>164 s → 63 s</small></div>
+      <div class="metric"><span class="eyebrow">Costo por página</span><div class="bars"><div class="bar"><i style="width:100%"></i></div><div class="bar new"><i style="width:35.1%"></i></div></div><small>USD 0,0265 → 0,0093</small></div>
+    </div>
+  </div>
+</section>
+
+<section id="calidad">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow">Calidad de diseño</span>
+      <h2>Del diseño tímido al cartel</h2>
+      <p>Con Haiku, el primer resultado era legible pero tímido: titular de 32 px, foto de miniatura, agenda de tabla. Al criticarlo encontramos límites del producto, no solo del modelo, y cada uno se corrigió con especificación y pruebas.</p>
+    </div>
+    <div class="cards">
+      <div class="card"><h3>Tipografía de cartel</h3><p>Tokens nuevos: <code>poster</code>, <code>display-serif</code>, <code>numeral</code>, <code>eyebrow</code> y <code>lead</code>.</p></div>
+      <div class="card"><h3>Tipografía fluida</h3><p>Un token <code>fluid {minPx, maxPx}</code> se renderiza como <code>clamp(min, max/14.4 cqi, max)</code> sobre artboards con <code>container-type: inline-size</code>. Escala de 375 a 1440 px sin reglas por viewport.</p></div>
+      <div class="card"><h3>Texto sobre foto</h3><p>Frames libres con capa translúcida y texto anclado abajo (constraints bottom/right). El control de contraste entiende las capas de foto.</p></div>
+      <div class="card"><h3>Contraste con nombre</h3><p>El hallazgo indica qué nodos fallan para que la reparación sepa qué corregir. Un panel opaco sobre una foto sí se mide.</p></div>
+      <div class="card"><h3>Dirección de arte en el brief</h3><p>Once reglas editoriales: contraste de escala, técnica de velo, elemento que rompe la retícula, fotos sin repetir, fotos de igual altura en las retículas.</p></div>
+      <div class="card"><h3>Geometría por cajas de línea</h3><p>Los solapamientos se comparan con la caja de línea, no con la altura de la fuente, así un interlineado ajustado de titular no da falsos positivos.</p></div>
+    </div>
+    <div class="split">
+      <div style="display:grid; gap:0.6rem">
+        <h3>Banco de imágenes CC0</h3>
+        <ul class="plain">
+          <li>104 fotos de Openverse y StockSnap, revisadas en hoja de contactos: sin rostros en primer plano, logos ni texto.</li>
+          <li>Cada foto tiene texto alternativo, etiquetas, licencia, autor, fuente y <code>sha256</code> verificado al servirla.</li>
+          <li>A cada corrida se le ofrecen las 40 más relevantes. El esquema solo acepta esos ids, así que el modelo no puede inventar URLs.</li>
+        </ul>
+      </div>
+      <div style="display:grid; gap:0.6rem">
+        <h3>Responsive plano</h3>
+        <ul class="plain">
+          <li>El diseño base es móvil. Las reglas responsive (<code>at</code>) solo pueden ser <code>tablet</code> o <code>desktop</code>.</li>
+          <li>Un <code>at: mobile</code> se rechaza con un diagnóstico claro en vez de ignorarse.</li>
+          <li>El editor alterna Desktop, Tablet y Mobile con el mismo documento.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="historial">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow">Versionado</span>
+      <h2>Historial que solo avanza</h2>
+      <p>Cada commit sube la revisión en uno y guarda las operaciones inversas. Nada se reescribe.</p>
+    </div>
+    <div class="cards">
+      <div class="card"><h3>Undo y Redo</h3><p>Aplican las operaciones inversas como un lote más, así que también producen una revisión nueva.</p></div>
+      <div class="card"><h3>Instantáneas</h3><p>Se toman automáticamente antes y después de cada cambio relevante, y también a mano.</p></div>
+      <div class="card"><h3>Restore</h3><p>Copia una versión anterior a una revisión nueva. Así el restore se puede deshacer, la versión desde la que restauraste no se pierde y las corridas que apuntan a revisiones viejas siguen siendo válidas.</p></div>
+      <div class="card"><h3>Auditoría</h3><p>Cada transición (commit, undo, redo, restore) queda registrada con revisión de origen y de destino.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="exportar">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow">Exportación</span>
+      <h2>Tres salidas del mismo documento</h2>
+    </div>
+    <div class="cards">
+      <div class="card"><span class="tag ok">completa</span><h3>Vue</h3><p>Un zip con un proyecto Vue que compila, las fotos usadas en <code>src/assets/image-bank/</code> y <code>ATTRIBUTION.md</code> con licencia, autor y fuente de cada foto. Incluye un reporte de fidelidad por nodo.</p></div>
+      <div class="card"><span class="tag ok">completa</span><h3>Native</h3><p><code>design.codex.json</code>, el documento puro y válido, más <code>image-bank.json</code> con la procedencia de las fotos.</p></div>
+      <div class="card"><span class="tag partial">parcial</span><h3>Plugin de Figma</h3><p><code>pudly-figma-plugin.zip</code>: un plugin de desarrollo que recrea la página con capas editables y auto layout. Las fotos aún no se incrustan, los tokens se aplanan, y la exportación lo declara.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="stack">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow">Tecnologías</span>
+      <h2>Stack</h2>
+      <p>Pocas dependencias de producción: Vue y fflate (para los zip). Lo demás es herramienta de desarrollo y prueba.</p>
+    </div>
+    <div class="tablebox"><table>
+      <thead><tr><th>Área</th><th>Tecnología</th><th>Uso</th></tr></thead>
+      <tbody>
+        <tr><td>Lenguaje</td><td>TypeScript 6 (estricto)</td><td>Todo el código, dominio a interfaz</td></tr>
+        <tr><td>Interfaz</td><td>Vue 3.5 · Vite 8</td><td>Editor, canvas, inspector y paneles</td></tr>
+        <tr><td>Servidor</td><td>Node · tsx</td><td>API local y servicio de archivos estáticos</td></tr>
+        <tr><td>Persistencia</td><td>Archivos JSON locales</td><td>Proyectos, corridas, conexiones y secretos en <code>.codex-design/</code>. Sin base de datos ni Docker.</td></tr>
+        <tr><td>Empaquetado</td><td>fflate 0.8</td><td>Zip de exportación Vue y del plugin de Figma</td></tr>
+        <tr><td>IA</td><td>Claude Code CLI · Codex app-server · MiniMax</td><td>Generación y edición por operaciones</td></tr>
+        <tr><td>Pruebas</td><td>Vitest 5 · Vue Test Utils · jsdom · Playwright 1.63</td><td>Dominio, integración, componentes y navegador real</td></tr>
+        <tr><td>Calidad</td><td>ESLint 10 · typescript-eslint · vue-tsc</td><td>Lint y chequeo de tipos en el build</td></tr>
+        <tr><td>Escritorio (prototipo)</td><td>Tauri 2</td><td>Prueba de factibilidad; no genera diseños</td></tr>
+        <tr><td>Especificación</td><td>OpenSpec 1.9</td><td>Propuesta, specs, diseño y tareas por cambio</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section id="proceso">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow">Proceso</span>
+      <h2>Cómo se construye</h2>
+    </div>
+    <div class="split">
+      <ul class="plain">
+        <li><b>Spec primero.</b> Cada cambio visible pasa por un cambio OpenSpec: propuesta, escenarios, diseño y tareas. Una tarea se marca solo cuando su comportamiento pasa la verificación.</li>
+        <li><b>Trazabilidad.</b> Los escenarios críticos apuntan a pruebas concretas (<code>docs/scenario-traceability.md</code>).</li>
+        <li><b>Evidencia real.</b> Una generación se acepta con una corrida real del proveedor, no porque el proceso terminó sin error.</li>
+        <li><b>Bitácora.</b> <code>docs/development-journal.md</code> registra decisiones, fallos y cifras.</li>
+        <li><b>Agentes.</b> Implementación y QA independientes, con propiedad explícita de archivos.</li>
+      </ul>
+      <div style="display:grid; gap:0.5rem">
+        <span class="eyebrow">Cambios OpenSpec activos</span>
+        <div class="fanout">
+          <span class="chip">design-engine-foundation</span><span class="chip">provider-model-connections</span><span class="chip">codex-model-discovery</span><span class="chip">claude-session-catalog</span><span class="chip">claude-profile-connections</span><span class="chip">design-composition-quality</span><span class="chip">editorial-art-direction</span><span class="chip">image-bank</span><span class="chip">compact-operation-wire</span><span class="chip">live-progressive-build</span><span class="chip">run-observability</span><span class="chip">project-explorer</span><span class="chip">installable-desktop-app</span><span class="chip">public-repository-readiness</span><span class="chip">rename-product-pudly</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="estado">
+  <div class="wrap">
+    <div class="sec-head">
+      <span class="eyebrow">Estado</span>
+      <h2>Qué funciona y qué sigue</h2>
+    </div>
+    <div class="split">
+      <div style="display:grid; gap:0.6rem">
+        <h3>Verificado hoy</h3>
+        <ul class="plain">
+          <li>Build, lint y 597 pruebas en verde.</li>
+          <li>Generación completa con Sonnet: revisión de navegador aprobada a 375, 768 y 1440 px.</li>
+          <li>Edición con IA sobre selección y desde el inspector.</li>
+          <li>Runs, Replay build, Undo/Redo, Restore.</li>
+          <li>Exportación Vue y Native completas; Figma parcial, como se declara.</li>
+          <li>Dos cuentas de Claude elegibles desde la interfaz.</li>
+        </ul>
+      </div>
+      <div style="display:grid; gap:0.6rem">
+        <h3>Siguiente</h3>
+        <ul class="plain">
+          <li>Que <code>property.set</code> cambie reglas responsive, constraints y tipografía sin borrar y recrear nodos.</li>
+          <li>Incrustar las fotos del banco en el plugin de Figma.</li>
+          <li>Ampliar el banco de imágenes.</li>
+          <li>Repetir la comparación A/B del formato compacto con más muestras.</li>
+          <li>Llevar el prototipo de escritorio (Tauri) al nivel del editor web.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">Pudly · repositorio <span class="mono">codex-design</span> · documento preparado para la demo del semillero, 30 de noviembre de 2026.</div>
+</footer>
