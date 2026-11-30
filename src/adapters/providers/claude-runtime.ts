@@ -10,17 +10,19 @@ const ENV_ALLOWLIST = ['PATH', 'HOME', 'USER', 'LOGNAME', 'USERPROFILE', 'SYSTEM
 const CATALOG_LIMIT = 128 * 1024;
 const EFFORTS: readonly ProviderEffort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
-export type ClaudeLocalSession = { status: 'unknown' | 'authenticated' | 'unauthenticated'; checkedAt?: string };
+export type ClaudeLocalSession = { status: 'unknown' | 'authenticated' | 'unauthenticated'; checkedAt?: string; account?: { email?: string; plan?: string } };
 export type ClaudeDiscoveredModel = { id: string; label: string; supportedEfforts: ProviderEffort[] };
 export type ClaudeModelCatalog = { models: ClaudeDiscoveredModel[]; catalogStatus: 'known' | 'partial' | 'unknown' };
 
 /** Keep only process identity and runtime necessities. Ambient provider credentials never cross this boundary. */
-export function claudeEnvironment(authSource: 'claude-subscription' | 'anthropic-api-key', credential?: string): NodeJS.ProcessEnv {
+export function claudeEnvironment(authSource: 'claude-subscription' | 'anthropic-api-key', credential?: string, profileDirectory?: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of ENV_ALLOWLIST) if (process.env[key] !== undefined) env[key] = process.env[key];
   delete env.ANTHROPIC_API_KEY;
   delete env.ANTHROPIC_AUTH_TOKEN;
   if (authSource === 'anthropic-api-key' && credential) env.ANTHROPIC_API_KEY = credential;
+  // Only the folder path crosses this boundary; the CLI alone reads what is inside it.
+  if (profileDirectory) env.CLAUDE_CONFIG_DIR = profileDirectory;
   return env;
 }
 
@@ -32,7 +34,10 @@ export async function checkClaudeLocalSession(input: { executable?: string; time
     const parsed: unknown = JSON.parse(result.stdout);
     if (!isRecord(parsed) || typeof parsed.loggedIn !== 'boolean') return { status: 'unknown', checkedAt };
     if (parsed.loggedIn && result.exitCode !== 0) return { status: 'unknown', checkedAt };
-    return { status: parsed.loggedIn ? 'authenticated' : 'unauthenticated', checkedAt };
+    const account: { email?: string; plan?: string } = {};
+    if (typeof parsed.email === 'string' && parsed.email.length > 0 && parsed.email.length <= 320) account.email = parsed.email;
+    if (typeof parsed.subscriptionType === 'string' && parsed.subscriptionType.length > 0 && parsed.subscriptionType.length <= 64) account.plan = parsed.subscriptionType;
+    return { status: parsed.loggedIn ? 'authenticated' : 'unauthenticated', checkedAt, ...(parsed.loggedIn && (account.email || account.plan) ? { account } : {}) };
   } catch {
     return { status: 'unknown', checkedAt };
   } finally { await rm(cwd, { recursive: true, force: true }).catch(() => undefined); }

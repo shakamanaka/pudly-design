@@ -105,7 +105,8 @@ describe('Claude local session and account catalog boundaries', () => {
     try {
       const result = await checkClaudeLocalSession({ executable: cli, tempRoot: directory, timeoutMs: 5000 });
       expect(result).toMatchObject({ status: 'authenticated' });
-      expect(Object.keys(result).sort()).toEqual(['checkedAt', 'status']);
+      expect(Object.keys(result).sort()).toEqual(['account', 'checkedAt', 'status']);
+      expect(result.account).toEqual({ email: 'private@example.test' });
       const call = JSON.parse(await readFile(capturePath, 'utf8')) as { args: string[]; cwd: string; user?: string; logname?: string; apiKey?: string; authToken?: string };
       expect(call.args).toEqual(['auth', 'status']);
       expect(call.cwd).not.toBe(process.cwd());
@@ -113,7 +114,7 @@ describe('Claude local session and account catalog boundaries', () => {
       expect(call.logname).toBe('claude-account-login');
       expect(call.apiKey).toBeUndefined();
       expect(call.authToken).toBeUndefined();
-      expect(JSON.stringify(result)).not.toMatch(/private@example|private-org|private-token-sentinel/);
+      expect(JSON.stringify(result)).not.toMatch(/private-org|private-token-sentinel/);
     } finally { restore(); }
   });
 

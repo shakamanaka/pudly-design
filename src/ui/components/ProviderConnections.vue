@@ -51,6 +51,7 @@ const selectedProvider = ref<ProviderId>(providerList[0]!);
 const selectedAuthSource = ref<ProviderAuthSource>(PROVIDER_AUTH_SOURCES[providerList[0]!][0]!);
 const label = ref('');
 const credential = ref('');
+const profileDirectory = ref('');
 const modelId = ref('');
 const manualModelOpen = ref(false);
 const effort = ref<ProviderEffort>('low');
@@ -219,9 +220,11 @@ async function createConnection(): Promise<void> {
       authSource: selectedAuthSource.value,
       label: cleanLabel,
       ...(submittedCredential ? { credential: submittedCredential } : {}),
+      ...(selectedAuthSource.value === 'claude-subscription' && profileDirectory.value.trim() ? { profileDirectory: profileDirectory.value.trim() } : {}),
     };
     const result = await localApi.createConnection(input);
     label.value = '';
+    profileDirectory.value = '';
     await reloadConnections(result.connection.id);
     notice.value = 'Connection saved. Verify it to check current access and model availability.';
   } catch (cause) {
@@ -368,7 +371,7 @@ onMounted(initialize);
             v-for="connection in connections"
             :key="connection.id"
             :value="connection.id"
-          >{{ providerLabels[connection.providerId] }} · {{ connection.label }}</option>
+          >{{ providerLabels[connection.providerId] }} · {{ connection.label }}{{ connection.profileDirectory ? ` (${connection.profileDirectory})` : '' }}</option>
           <option
             disabled
             value=""
@@ -390,6 +393,13 @@ onMounted(initialize);
           :class="`status-${selectedConnection.verificationStatus}`"
         >{{ selectedConnection.verificationStatus === 'verified' ? 'Verified' : selectedConnection.verificationStatus === 'failed' ? 'Verification failed' : 'Unknown' }}</span>
       </div>
+      <p
+        v-if="selectedConnection.authSource === 'claude-subscription'"
+        class="provider-panel__hint"
+        aria-label="Claude profile"
+      >
+        {{ selectedConnection.profileDirectory ? `Profile folder: ${selectedConnection.profileDirectory}` : 'Default profile' }}{{ (selectedConnection.account ?? selectedConnection.localSession?.account)?.email ? ` · ${(selectedConnection.account ?? selectedConnection.localSession?.account)?.email}` : '' }}{{ (selectedConnection.account ?? selectedConnection.localSession?.account)?.plan ? ` (${(selectedConnection.account ?? selectedConnection.localSession?.account)?.plan})` : '' }}
+      </p>
       <p
         v-if="selectedConnection.authSource === 'claude-subscription'"
         class="provider-panel__hint"
@@ -573,8 +583,22 @@ onMounted(initialize);
           placeholder="Stored securely by the local service"
         >
       </label>
+      <label
+        v-if="selectedAuthSource === 'claude-subscription'"
+        class="provider-panel__field"
+      >
+        <span>Claude profile folder (optional)</span>
+        <input
+          v-model="profileDirectory"
+          aria-label="Claude profile folder"
+          autocomplete="off"
+          :disabled="props.disabled || saving"
+          placeholder="~/.claude-cuenta2"
+        >
+        <small class="provider-panel__hint">Leave empty to use this device's default Claude login. Log in once with: CLAUDE_CONFIG_DIR=&lt;folder&gt; claude, then /login.</small>
+      </label>
       <p
-        v-else
+        v-if="!needsCredential"
         class="provider-panel__hint"
       >
         The local provider session will be checked only when you test this connection.

@@ -7,13 +7,14 @@ import { credentialRequired, isProviderAuthSource, isProviderEffort, isProviderI
 import { CodexCliAdapter } from '../codex/codex-cli-adapter.js';
 import { CodexModelCatalog, type CodexModelPageReader, type CodexModelCatalogResult } from './codex-model-catalog.js';
 import { ClaudeCodeAdapter } from './claude-code-adapter.js';
-import { checkClaudeLocalSession, discoverClaudeModels, type ClaudeLocalSession, type ClaudeModelCatalog } from './claude-runtime.js';
+import { isStoredProfileDirectory, profileNotLoggedInMessage, resolveClaudeProfileDirectory } from './claude-profile.js';
+import { checkClaudeLocalSession, claudeEnvironment, discoverClaudeModels, type ClaudeLocalSession, type ClaudeModelCatalog } from './claude-runtime.js';
 import { MiniMaxAdapter } from './minimax-adapter.js';
 import { FileSecretStore, type SecretStore } from './secret-store.js';
 import { ProviderAdapterError } from './shared.js';
 
 type StoredConnection = ProviderConnectionMetadata & { secretRef?: string; verifiedSelections: Array<{ modelId: string; effort: ProviderEffort }> };
-export type ProviderAgentFactoryContext = { providerId: ProviderId; authSource: ProviderAuthSource; modelId: string; effort: ProviderEffort; credential?: string };
+export type ProviderAgentFactoryContext = { providerId: ProviderId; authSource: ProviderAuthSource; modelId: string; effort: ProviderEffort; credential?: string; profileDirectory?: string };
 export type ProviderServiceOptions = {
   secretStore?: SecretStore;
   createAgent?: (context: ProviderAgentFactoryContext) => CodingAgent;
@@ -23,8 +24,8 @@ export type ProviderServiceOptions = {
   verifyTimeoutMs?: number;
   codexCatalogTimeoutMs?: number;
   claudeExecutable?: string;
-  discoverClaudeSession?: () => Promise<ClaudeLocalSession>;
-  discoverClaudeModels?: () => Promise<ClaudeModelCatalog>;
+  discoverClaudeSession?: (profileDirectory?: string) => Promise<ClaudeLocalSession>;
+  discoverClaudeModels?: (profileDirectory?: string) => Promise<ClaudeModelCatalog>;
 };
 const VALID_EFFORTS: readonly ProviderEffort[] = PROVIDER_EFFORTS;
 const VALID_FAILURES: ReadonlySet<ProviderFailureCategory> = new Set(['authentication', 'quota', 'rate-limit', 'network', 'unsupported', 'timeout', 'transport', 'invalid-response', 'secret-store']);
@@ -83,7 +84,8 @@ export class LocalProviderConnectionService {
   async create(input: ProviderConnectionInput): Promise<ProviderConnectionMetadata> { return this.exclusive(() => this.createInner(input)); }
   private async createInner(input: ProviderConnectionInput): Promise<ProviderConnectionMetadata> {
     this.validateCreate(input);
-    if (!credentialRequired(input.authSource) && this.connections.some(connection => connection.providerId === input.providerId && connection.authSource === input.authSource)) throw new ProviderAdapterError('A connection for this installed provider account already exists on this device.', 'provider.auth_source_duplicate');
+    const profileDirectory = input.profileDirectory === undefined ? undefined : resolveClaudeProfileDirectory(input.profileDirectory);
+    if (!credentialRequired(input.authSource) && this.connections.some(connection => connection.providerId === input.providerId && connection.authSource === input.authSource && (connection.profileDirectory ?? '') === (profileDirectory ?? ''))) throw new ProviderAdapterError('A connection for this installed provider account already exists on this device.', 'provider.auth_source_duplicate');
     const now = this.now();
     const id = this.id();
     let secretRef: string | undefined;
@@ -101,7 +103,7 @@ export class LocalProviderConnectionService {
         throw new ProviderAdapterError('The credential could not be securely stored. No connection was created.', 'provider.secret_store');
       }
     }
-    const record: StoredConnection = { id, providerId: input.providerId, authSource: input.authSource, label: input.label.trim(), verificationStatus: 'unverified', createdAt: now, updatedAt: now, verifiedSelections: [], ...(secretRef ? { secretRef } : {}) };
+    const record: StoredConnection = { id, providerId: input.providerId, authSource: input.authSource, label: input.label.trim(), verificationStatus: 'unverified', createdAt: now, updatedAt: now, verifiedSelections: [], ...(profileDirectory ? { profileDirectory } : {}), ...(secretRef ? { secretRef } : {}) };
     if (secretRef) this.pendingSecretDeletes = this.pendingSecretDeletes.filter(reference => reference !== secretRef);
     this.connections.push(record);
     try { await this.save(); }
@@ -118,11 +120,19 @@ export class LocalProviderConnectionService {
 
   async update(connectionId: string, input: ProviderConnectionUpdate): Promise<ProviderConnectionMetadata> { return this.exclusive(() => this.updateInner(connectionId, input)); }
   private async updateInner(connectionId: string, input: ProviderConnectionUpdate): Promise<ProviderConnectionMetadata> {
-    if (!isRecord(input) || Object.keys(input).some(key => !['label', 'credential'].includes(key)) || (input.label === undefined && input.credential === undefined)) throw new ProviderAdapterError('Connection update fields are invalid.', 'provider.connection_update');
+    if (!isRecord(input) || Object.keys(input).some(key => !['label', 'credential', 'profileDirectory'].includes(key)) || (input.label === undefined && input.credential === undefined && input.profileDirectory === undefined)) throw new ProviderAdapterError('Connection update fields are invalid.', 'provider.connection_update');
     const index = this.findIndex(connectionId);
     const previous = this.connections[index]!;
     if (input.label !== undefined && (typeof input.label !== 'string' || !input.label.trim() || input.label.trim().length > 120)) throw new ProviderAdapterError('Enter a connection name of 1–120 characters.', 'provider.label');
     if (input.credential !== undefined && (!credentialRequired(previous.authSource) || typeof input.credential !== 'string' || input.credential.length === 0 || Buffer.byteLength(input.credential) > 16_384)) throw new ProviderAdapterError('A valid replacement credential is required for this connection.', 'provider.credential');
+    let nextProfile = previous.profileDirectory;
+    if (input.profileDirectory !== undefined) {
+      if (typeof input.profileDirectory !== 'string') throw new ProviderAdapterError('Enter a Claude profile folder path, or leave it empty for the default login.', 'provider.profile_directory');
+      if (previous.providerId !== 'claude' || previous.authSource !== 'claude-subscription') throw new ProviderAdapterError('A Claude profile folder applies only to Claude subscription connections.', 'provider.profile_directory');
+      nextProfile = input.profileDirectory.trim() === '' ? undefined : resolveClaudeProfileDirectory(input.profileDirectory);
+      if (this.connections.some(connection => connection.id !== previous.id && connection.providerId === previous.providerId && connection.authSource === previous.authSource && (connection.profileDirectory ?? '') === (nextProfile ?? ''))) throw new ProviderAdapterError('A connection for this installed provider account already exists on this device.', 'provider.auth_source_duplicate');
+    }
+    const profileChanged = (nextProfile ?? '') !== (previous.profileDirectory ?? '');
     let nextSecretRef = previous.secretRef;
     if (input.credential !== undefined) {
       nextSecretRef = randomUUID();
@@ -138,16 +148,18 @@ export class LocalProviderConnectionService {
         throw new ProviderAdapterError('The replacement credential could not be securely stored. The existing connection was preserved.', 'provider.secret_store');
       }
     }
-    const credentialChanged = input.credential !== undefined;
+    const credentialChanged = input.credential !== undefined || profileChanged;
     if (credentialChanged) { this.invalidateCatalog(connectionId); this.invalidateClaude(connectionId); }
     const next: StoredConnection = {
       ...previous,
       ...(input.label !== undefined ? { label: input.label.trim() } : {}),
       ...(nextSecretRef ? { secretRef: nextSecretRef } : {}),
+      ...(nextProfile ? { profileDirectory: nextProfile } : {}),
       updatedAt: this.now(),
       ...(credentialChanged ? { verificationStatus: 'unverified' as const, verifiedSelections: [] } : {}),
     };
-    if (credentialChanged) { delete next.verifiedAt; delete next.lastFailure; }
+    if (!nextProfile) delete next.profileDirectory;
+    if (credentialChanged) { delete next.verifiedAt; delete next.lastFailure; delete next.account; }
     const stagedQueue = this.pendingSecretDeletes;
     if (input.credential !== undefined && nextSecretRef) this.pendingSecretDeletes = this.pendingSecretDeletes.filter(reference => reference !== nextSecretRef);
     if (previous.secretRef && nextSecretRef !== previous.secretRef) this.pendingSecretDeletes = enqueueDelete(this.pendingSecretDeletes, previous.secretRef);
@@ -194,9 +206,14 @@ export class LocalProviderConnectionService {
       if (model && selection.effort !== 'default' && !model.supportedEfforts.includes(selection.effort)) throw new ProviderAdapterError('This effort is not supported by the selected Claude model.', 'provider.effort_unsupported');
     }
     const credential = await this.credentialFor(prior);
+    if (prior.providerId === 'claude' && prior.authSource === 'claude-subscription' && prior.profileDirectory) {
+      this.invalidateClaude(prior.id);
+      const session = await this.claudeSessionFor(prior);
+      if (session.status === 'unauthenticated') throw new ProviderAdapterError(profileNotLoggedInMessage(prior.profileDirectory), 'provider.profile_not_logged_in');
+    }
     let verificationTimedOut = false;
     try {
-      const agent = this.createAgent({ providerId: prior.providerId, authSource: prior.authSource, modelId: selection.modelId, effort: selection.effort, ...(credential ? { credential } : {}) });
+      const agent = this.createAgent({ providerId: prior.providerId, authSource: prior.authSource, modelId: selection.modelId, effort: selection.effort, ...(credential ? { credential } : {}), ...(prior.profileDirectory ? { profileDirectory: prior.profileDirectory } : {}) });
       const request = verificationRequest(randomUUID());
       const controller = new AbortController();
       const timeoutMs = this.options.verifyTimeoutMs ?? 30_000;
@@ -217,6 +234,10 @@ export class LocalProviderConnectionService {
       const verifiedAt = this.now();
       const updated: StoredConnection = { ...prior, verificationStatus: 'verified', verifiedAt, updatedAt: verifiedAt, verifiedSelections: [...prior.verifiedSelections.filter(item => item.modelId !== selection.modelId || item.effort !== selection.effort), { modelId: selection.modelId, effort: selection.effort }] };
       delete updated.lastFailure;
+      if (prior.providerId === 'claude' && prior.authSource === 'claude-subscription') {
+        const account = (await this.claudeSessionFor(prior)).account;
+        if (account) updated.account = account; else delete updated.account;
+      }
       this.connections[index] = updated;
       await this.save();
       return await this.view(updated);
@@ -296,16 +317,17 @@ export class LocalProviderConnectionService {
     const connection = this.connections[this.findIndex(selection.connectionId)]!;
     if (connection.verificationStatus !== 'verified' || !connection.verifiedAt || !connection.verifiedSelections.some(item => item.modelId === selection.modelId && item.effort === selection.effort)) throw new ProviderAdapterError('Verify this exact connection, model, and effort before starting a run.', 'provider.selection_unverified');
     const credential = await this.credentialFor(connection);
-    const agent = this.createAgent({ providerId: connection.providerId, authSource: connection.authSource, modelId: selection.modelId, effort: selection.effort, ...(credential ? { credential } : {}) });
+    const agent = this.createAgent({ providerId: connection.providerId, authSource: connection.authSource, modelId: selection.modelId, effort: selection.effort, ...(credential ? { credential } : {}), ...(connection.profileDirectory ? { profileDirectory: connection.profileDirectory } : {}) });
     const metadata: ProviderRunSelectionMetadata = { version: 1, providerId: connection.providerId, connectionId: connection.id, authSource: connection.authSource, modelId: selection.modelId, effort: selection.effort, verificationStatus: 'verified', verifiedAt: connection.verifiedAt, policy: 'manual' };
     return { agent, metadata };
   }
 
   private validateCreate(input: ProviderConnectionInput): void {
-    if (!isRecord(input) || Object.keys(input).some(key => !['providerId', 'authSource', 'label', 'credential'].includes(key))) throw new ProviderAdapterError('Connection fields are invalid.', 'provider.connection_shape');
+    if (!isRecord(input) || Object.keys(input).some(key => !['providerId', 'authSource', 'label', 'credential', 'profileDirectory'].includes(key))) throw new ProviderAdapterError('Connection fields are invalid.', 'provider.connection_shape');
     if (!isSupportedProviderSource(input.providerId, input.authSource)) throw new ProviderAdapterError('The selected authentication source is not supported for this provider.', 'provider.auth_source');
     if (typeof input.label !== 'string' || !input.label.trim() || input.label.trim().length > 120) throw new ProviderAdapterError('Enter a connection name of 1–120 characters.', 'provider.label');
     if (credentialRequired(input.authSource) && (typeof input.credential !== 'string' || !input.credential || Buffer.byteLength(input.credential) > 16_384)) throw new ProviderAdapterError('Enter a valid provider credential.', 'provider.credential');
+    if (input.profileDirectory !== undefined && input.authSource !== 'claude-subscription') throw new ProviderAdapterError('A Claude profile folder applies only to Claude subscription connections.', 'provider.profile_directory');
     if (!credentialRequired(input.authSource) && input.credential !== undefined) throw new ProviderAdapterError('This authentication source uses the installed provider CLI account and does not accept a credential.', 'provider.credential_unexpected');
   }
   private async credentialFor(connection: StoredConnection): Promise<string | undefined> {
@@ -318,7 +340,7 @@ export class LocalProviderConnectionService {
     if (this.options.createAgent) return this.options.createAgent(context);
     switch (context.providerId) {
       case 'codex': return new CodexCliAdapter({ authSource: context.authSource as 'chatgpt' | 'openai-api-key', ...(context.credential ? { credential: context.credential } : {}), model: context.modelId, effort: context.effort });
-      case 'claude': return new ClaudeCodeAdapter({ authSource: context.authSource as 'claude-subscription' | 'anthropic-api-key', ...(context.credential ? { credential: context.credential } : {}), model: context.modelId, effort: context.effort });
+      case 'claude': return new ClaudeCodeAdapter({ authSource: context.authSource as 'claude-subscription' | 'anthropic-api-key', ...(context.credential ? { credential: context.credential } : {}), model: context.modelId, effort: context.effort, ...(context.profileDirectory ? { profileDirectory: context.profileDirectory } : {}) });
       case 'minimax': return new MiniMaxAdapter({ credential: context.credential ?? '', model: context.modelId, effort: context.effort });
     }
   }
@@ -335,9 +357,9 @@ export class LocalProviderConnectionService {
     const pending = this.claudeSessionFlights.get(connection.id);
     if (pending) return structuredClone(await pending);
     const discover = this.options.discoverClaudeSession;
-    const flight = (discover ? boundedDiscovery(discover(), 5_000, { status: 'unknown' as const })
+    const flight = (discover ? boundedDiscovery(discover(connection.profileDirectory), 5_000, { status: 'unknown' as const })
       : this.options.createAgent ? Promise.resolve({ status: 'unknown' as const })
-      : checkClaudeLocalSession(this.options.claudeExecutable ? { executable: this.options.claudeExecutable } : {})).catch(() => ({ status: 'unknown' as const }));
+      : checkClaudeLocalSession({ ...(this.options.claudeExecutable ? { executable: this.options.claudeExecutable } : {}), ...(connection.profileDirectory ? { env: claudeEnvironment('claude-subscription', undefined, connection.profileDirectory) } : {}) })).catch(() => ({ status: 'unknown' as const }));
     this.claudeSessionFlights.set(connection.id, flight);
     try {
       const result = await flight;
@@ -353,9 +375,9 @@ export class LocalProviderConnectionService {
     const pending = this.claudeCatalogFlights.get(connection.id);
     if (pending) return structuredClone(await pending);
     const discover = this.options.discoverClaudeModels;
-    const flight = (discover ? boundedDiscovery(discover(), 8_000, { models: [], catalogStatus: 'unknown' as const })
+    const flight = (discover ? boundedDiscovery(discover(connection.profileDirectory), 8_000, { models: [], catalogStatus: 'unknown' as const })
       : this.options.createAgent ? Promise.resolve({ models: [], catalogStatus: 'unknown' as const })
-      : discoverClaudeModels(this.options.claudeExecutable ? { executable: this.options.claudeExecutable } : {})).catch(() => ({ models: [], catalogStatus: 'unknown' as const }));
+      : discoverClaudeModels({ ...(this.options.claudeExecutable ? { executable: this.options.claudeExecutable } : {}), ...(connection.profileDirectory ? { env: claudeEnvironment('claude-subscription', undefined, connection.profileDirectory) } : {}) })).catch(() => ({ models: [], catalogStatus: 'unknown' as const }));
     this.claudeCatalogFlights.set(connection.id, flight);
     try {
       const result = await flight;
@@ -396,8 +418,8 @@ export class LocalProviderConnectionService {
 }
 
 function publicMetadata(connection: StoredConnection): ProviderConnectionMetadata {
-  const { id, providerId, authSource, label, verificationStatus, verifiedAt, lastFailure, createdAt, updatedAt } = connection;
-  return { id, providerId, authSource, label, verificationStatus, ...(verifiedAt ? { verifiedAt } : {}), ...(lastFailure ? { lastFailure } : {}), createdAt, updatedAt };
+  const { id, providerId, authSource, label, verificationStatus, verifiedAt, lastFailure, profileDirectory, account, createdAt, updatedAt } = connection;
+  return { id, providerId, authSource, label, verificationStatus, ...(verifiedAt ? { verifiedAt } : {}), ...(lastFailure ? { lastFailure } : {}), ...(profileDirectory ? { profileDirectory } : {}), ...(account ? { account: { ...account } } : {}), createdAt, updatedAt };
 }
 function catalogFor(providerId: ProviderId, connections: StoredConnection[], codexDiscovery?: CodexModelCatalogResult, claudeDiscovery?: ClaudeModelCatalog): ProviderCatalog {
   const models = new Map<string, ProviderModelCapability>();
@@ -452,12 +474,14 @@ function parseProviderFile(input: unknown): { connections: StoredConnection[]; p
   if (!Array.isArray(pendingSecretDeletes) || pendingSecretDeletes.some(ref => typeof ref !== 'string' || !/^[0-9a-f-]{36}$/i.test(ref)) || new Set(pendingSecretDeletes).size !== pendingSecretDeletes.length) throw new Error('bad cleanup queue');
   const ids = new Set<string>();
   const connections = input.connections.map(value => {
-    if (!isRecord(value) || Object.keys(value).some(key => !['id', 'providerId', 'authSource', 'label', 'verificationStatus', 'verifiedAt', 'lastFailure', 'createdAt', 'updatedAt', 'secretRef', 'verifiedSelections'].includes(key))) throw new Error('bad provider record');
+    if (!isRecord(value) || Object.keys(value).some(key => !['id', 'providerId', 'authSource', 'label', 'verificationStatus', 'verifiedAt', 'lastFailure', 'createdAt', 'updatedAt', 'secretRef', 'verifiedSelections', 'profileDirectory', 'account'].includes(key))) throw new Error('bad provider record');
     if (typeof value.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value.id) || ids.has(value.id) || !isProviderId(value.providerId) || !isSupportedProviderSource(value.providerId, value.authSource) || typeof value.label !== 'string' || !value.label || value.label.length > 120 || !['unverified', 'verified', 'failed'].includes(String(value.verificationStatus)) || typeof value.createdAt !== 'string' || Number.isNaN(Date.parse(value.createdAt)) || typeof value.updatedAt !== 'string' || Number.isNaN(Date.parse(value.updatedAt)) || !Array.isArray(value.verifiedSelections)) throw new Error('bad provider fields');
     if (value.secretRef !== undefined && (typeof value.secretRef !== 'string' || !/^[0-9a-f-]{36}$/i.test(value.secretRef))) throw new Error('bad secret ref');
     if (!isProviderAuthSource(value.authSource) || credentialRequired(value.authSource) !== (typeof value.secretRef === 'string')) throw new Error('missing credential reference');
     if (value.verifiedAt !== undefined && (typeof value.verifiedAt !== 'string' || Number.isNaN(Date.parse(value.verifiedAt)))) throw new Error('bad verification time');
     if (value.lastFailure !== undefined && (typeof value.lastFailure !== 'string' || !VALID_FAILURES.has(value.lastFailure as ProviderFailureCategory))) throw new Error('bad failure category');
+    if (value.profileDirectory !== undefined && (value.authSource !== 'claude-subscription' || !isStoredProfileDirectory(value.profileDirectory))) throw new Error('bad profile directory');
+    if (value.account !== undefined && (!isRecord(value.account) || Object.keys(value.account).some(key => !['email', 'plan'].includes(key)) || Object.values(value.account).some(item => typeof item !== 'string' || item.length > 320))) throw new Error('bad account');
     ids.add(value.id);
     const verifiedSelections = value.verifiedSelections.map(selection => {
       if (!isRecord(selection) || Object.keys(selection).some(key => !['modelId', 'effort'].includes(key)) || typeof selection.modelId !== 'string' || !selection.modelId || !isProviderEffort(selection.effort)) throw new Error('bad verified selection');

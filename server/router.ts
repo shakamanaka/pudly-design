@@ -244,7 +244,7 @@ export function createLocalApiHandler(service: LocalApiService, options: RouterO
           if (!options.providers) { sendJson(response, 404, errorBody('provider.unavailable', 'Provider connections are unavailable.')); return; }
           if (request.method === 'GET') { sendJson(response, 200, { connections: await options.providers.list(), cleanupPending: (await options.providers.cleanupStatus()).pending }); return; }
           if (request.method === 'POST') {
-            const body = assertObject(await readJson(request, bodyLimit), ['providerId', 'authSource', 'label', 'credential'], ['providerId', 'authSource', 'label']);
+            const body = assertObject(await readJson(request, bodyLimit), ['providerId', 'authSource', 'label', 'credential', 'profileDirectory'], ['providerId', 'authSource', 'label']);
             sendJson(response, 201, { connection: await options.providers.create(body as ProviderConnectionInput) }); return;
           }
         }
@@ -253,7 +253,7 @@ export function createLocalApiHandler(service: LocalApiService, options: RouterO
           if (!options.providers) { sendJson(response, 404, errorBody('provider.unavailable', 'Provider connections are unavailable.')); return; }
           const id = connectionMatch[1]!;
           if (!connectionMatch[2] && request.method === 'PATCH') {
-            const body = assertObject(await readJson(request, bodyLimit), ['label', 'credential'], []);
+            const body = assertObject(await readJson(request, bodyLimit), ['label', 'credential', 'profileDirectory'], []);
             sendJson(response, 200, { connection: await options.providers.update(id, body as ProviderConnectionUpdate) }); return;
           }
           if (!connectionMatch[2] && request.method === 'DELETE') { await options.providers.delete(id); sendJson(response, 200, { deleted: true }); return; }

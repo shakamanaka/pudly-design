@@ -12,8 +12,11 @@ export type ProviderConnectionInput = {
   authSource: ProviderAuthSource;
   label: string;
   credential?: string;
+  /** Claude subscription only: folder holding a separate Claude CLI login. Passed to the CLI as CLAUDE_CONFIG_DIR, never read by Pudly. */
+  profileDirectory?: string;
 };
-export type ProviderConnectionUpdate = { label?: string; credential?: string };
+export type ProviderConnectionUpdate = { label?: string; credential?: string; /** Empty string clears the profile. */ profileDirectory?: string };
+export type ProviderAccountInfo = { email?: string; plan?: string };
 export type ProviderConnectionMetadata = {
   id: string;
   providerId: ProviderId;
@@ -22,6 +25,8 @@ export type ProviderConnectionMetadata = {
   verificationStatus: ProviderVerificationStatus;
   verifiedAt?: string;
   lastFailure?: ProviderFailureCategory;
+  profileDirectory?: string;
+  account?: ProviderAccountInfo;
   createdAt: string;
   updatedAt: string;
 };
@@ -48,7 +53,7 @@ export type ProviderModelCapability = {
   hidden?: boolean;
 };
 export type ProviderCatalog = { providerId: ProviderId; models: ProviderModelCapability[]; catalogStatus: 'known' | 'partial' | 'unknown' };
-export type ProviderConnectionView = ProviderConnectionMetadata & { credentialPresent: boolean; cleanupPending: boolean; lastVerifiedSelection?: { modelId: string; effort: ProviderEffort }; localSession?: { status: 'unknown' | 'authenticated' | 'unauthenticated'; checkedAt?: string }; capabilities: ProviderCatalog };
+export type ProviderConnectionView = ProviderConnectionMetadata & { credentialPresent: boolean; cleanupPending: boolean; lastVerifiedSelection?: { modelId: string; effort: ProviderEffort }; localSession?: { status: 'unknown' | 'authenticated' | 'unauthenticated'; checkedAt?: string; account?: ProviderAccountInfo }; capabilities: ProviderCatalog };
 export type ProviderOperationResult<T> = { ok: true; value: T } | { ok: false; code: string; message: string; field?: string };
 export type ResolvedProviderRun = { agent: CodingAgent; metadata: ProviderRunSelectionMetadata };
 

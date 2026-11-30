@@ -18,6 +18,7 @@ export type ClaudeCodeAdapterOptions = CliTransportOptions & {
   effort: ProviderEffort;
   authSource: 'claude-subscription' | 'anthropic-api-key';
   credential?: string;
+  profileDirectory?: string;
 };
 type ActiveRun = CliProcessHandle & { state: RunState; startedAt: string; finishedAt?: string; diagnostic?: Diagnostic };
 
@@ -32,6 +33,7 @@ export class ClaudeCodeAdapter implements CodingAgent {
     if (!options.model.trim()) throw new RangeError('A Claude model ID is required.');
     if (options.effort !== 'default' && !CLAUDE_EFFORTS.includes(options.effort)) throw new RangeError('The selected effort is unsupported by Claude Code.');
     if (options.authSource === 'anthropic-api-key' && !options.credential) throw new RangeError('An Anthropic API key is required.');
+    if (options.profileDirectory && options.authSource !== 'claude-subscription') throw new RangeError('A Claude profile folder applies only to Claude subscription connections.');
     if (options.authSource === 'claude-subscription' && options.credential) throw new RangeError('Claude subscription authentication uses the local Claude Code account.');
     this.options = { ...options, executable: options.executable ?? 'claude' };
   }
@@ -62,7 +64,7 @@ export class ClaudeCodeAdapter implements CodingAgent {
       let wake: (() => void) | undefined;
       try {
         const transport = runCliTransport({
-          executable: this.options.executable, args, prompt, env: claudeEnvironment(this.options.authSource, this.options.credential), cwd: workingDirectory, signal, handle: run,
+          executable: this.options.executable, args, prompt, env: claudeEnvironment(this.options.authSource, this.options.credential, this.options.profileDirectory), cwd: workingDirectory, signal, handle: run,
           options: { ...this.options, timeoutMs: designGenerationTimeout(request, this.options.timeoutMs), allowNonzeroExit: true },
           // Partial-message envelopes are ~30x the payload: stream them to drafts and telemetry without retaining them.
           onLine: line => {
