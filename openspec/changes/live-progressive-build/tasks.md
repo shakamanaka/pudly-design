@@ -10,4 +10,4 @@
 - [x] 2.4 App live overlay, polling, hide toggle and the unavailable state. E2E with a streaming fixture.
 
 ## 3. Acceptance
-- [ ] 3.1 Real Claude and Codex runs show layers appearing before completion, with screenshots over time and a video. Independent QA.
+- [x] 3.1 Real Claude and Codex runs show layers appearing before completion, with screenshots over time and a video. Independent QA.

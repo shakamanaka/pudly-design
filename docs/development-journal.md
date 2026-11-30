@@ -262,3 +262,10 @@ Live UI acceptance:
 - **Codex Luna smoke after the fixes:** first draft at 11.4 s, 38 draft operations, 34 operations committed.
 
 Lint, types, build, 555 tests and 19 browser tests passed. The user's Codex login was unchanged throughout.
+
+Final live UI acceptance on 0141f4a. Evidence is in `.codex-design/live-build-acceptance-2/`.
+
+- **Codex Luna/low via app-server:** first draft at 7.1 s. At 112 s a composition repair started; the previous draft stayed dimmed with the label "Refining composition · previous draft". 33 operations were committed at 232 s.
+- **Claude Haiku/low:** first draft at 38.4 s, 47 operations committed in 65.7 s on the first attempt, with no format retries and a provider-reported cost of USD 0.0106.
+
+Neither run showed console errors, HTTP errors or overflow at 1440 px, and the "live view unavailable" note never appeared. One earlier Codex harness pass committed a revision that the render review then rejected for nav overflow at 375 and 768 px. That is a design-quality finding for the next iteration.
