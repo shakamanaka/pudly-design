@@ -165,10 +165,10 @@ const style = computed(() => nodeStyle(props.node, resolved.value.layout, props.
   >
     <span v-if="node.kind === 'text'">{{ node.text }}</span>
     <img
-      v-else-if="node.kind === 'image' && imageAssets[node.assetId]"
+      v-else-if="node.kind === 'image' && imageAssets.has(node.assetId)"
       class="export-node__photo"
-      :src="imageAssets[node.assetId]"
-      :alt="node.name"
+      :src="imageAssets.get(node.assetId)!.src"
+      :alt="imageAssets.get(node.assetId)!.alt || node.name"
       :style="{ objectFit: node.fit }"
       loading="eager"
       decoding="async"
@@ -491,8 +491,8 @@ function fidelityFor(document: DesignDocument, embedded: ReadonlySet<string> = n
 }
 
 function imageAssetsTs(images: readonly UsedBankImage[]): string {
-  const rows = images.map(({ assetId, entry }) => `  ${JSON.stringify(assetId)}: new URL('./assets/image-bank/${entry.file}', import.meta.url).href,`);
-  return `export const imageAssets: Record<string, string> = {\n${rows.join('\n')}${rows.length ? '\n' : ''}};\n`;
+  const rows = images.map(({ assetId, entry }) => `  [${JSON.stringify(assetId)}, { src: new URL('./assets/image-bank/${entry.file}', import.meta.url).href, alt: ${JSON.stringify(entry.alt)} }],`);
+  return `/** Bundled bank photographs by asset id; alt is the reviewed catalog description. */\nexport const imageAssets = new Map<string, { src: string; alt: string }>([\n${rows.join('\n')}${rows.length ? '\n' : ''}]);\n`;
 }
 
 function artifacts(document: DesignDocument, pages: VueRenderPage[], images: readonly UsedBankImage[]): ExportArtifact[] {

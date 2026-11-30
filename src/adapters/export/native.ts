@@ -20,7 +20,11 @@ export class NativeExporter implements DesignExporter {
     const imageBank = usedBankImages(parsed.value, this.imageBank).map(({ assetId, entry, sha256 }) => ({ id: assetId, license: entry.license, creator: entry.creator, sourceUrl: entry.sourceUrl, sha256 }));
     return {
       target: 'native', status: 'succeeded', diagnostics: [],
-      artifacts: [{ name: 'design.codex.json', mimeType: 'application/json', encoding: 'utf8', contents: JSON.stringify(imageBank.length ? { ...parsed.value, imageBank } : parsed.value, null, 2) }],
+      // The document stays a pure, re-importable DesignDocument; bank provenance is a sibling manifest.
+      artifacts: [
+        { name: 'design.codex.json', mimeType: 'application/json', encoding: 'utf8', contents: JSON.stringify(parsed.value, null, 2) },
+        ...(imageBank.length ? [{ name: 'image-bank.json', mimeType: 'application/json', encoding: 'utf8' as const, contents: `${JSON.stringify({ source: 'Pudly curated image bank (Openverse, StockSnap)', imageBank }, null, 2)}\n` }] : []),
+      ],
       fidelity,
     };
   }

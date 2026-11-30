@@ -13,7 +13,7 @@ import { BundledExporter } from '../../src/adapters/export/bundle';
 import { NativeExporter } from '../../src/adapters/export/native';
 import { VueExporter } from '../../src/adapters/export/vue';
 import { ProjectService } from '../../src/application/project-service';
-import { createDocument, createNodeBase } from '../../src/domain';
+import { createDocument, createNodeBase, validateDocument } from '../../src/domain';
 import type { ImageNode, Operation } from '../../src/domain/types';
 import { createLocalApiHandler, type LocalApiService } from '../../server/router';
 import BankImage from '../../src/ui/components/BankImage.vue';
@@ -183,14 +183,25 @@ describe('exports', () => {
     expect(result.status).toBe('partial');
     expect(result.artifacts.map(artifact => artifact.name)).not.toContain('ATTRIBUTION.md');
   });
-  it('native export keeps the reference and adds an imageBank provenance block', async () => {
+  it('native export keeps a pure document and adds a sibling image-bank.json provenance manifest', async () => {
     const { bank } = await fixtureBank();
     const result = await new NativeExporter(bank).export(imageDocument('bank:good'));
-    const parsed = JSON.parse(result.artifacts[0]!.contents) as { nodes: Record<string, { assetId: string }>; imageBank: unknown };
-    expect(parsed.nodes.photo!.assetId).toBe('bank:good');
-    expect(parsed.imageBank).toEqual([{ id: 'bank:good', license: 'CC0 1.0', creator: 'Ana Pérez', sourceUrl: 'https://stocksnap.io/photo/good', sha256: sha(GOOD) }]);
+    const document = JSON.parse(result.artifacts.find(a => a.name === 'design.codex.json')!.contents) as Record<string, unknown> & { nodes: Record<string, { assetId: string }> };
+    expect(document.nodes.photo!.assetId).toBe('bank:good');
+    expect(document).not.toHaveProperty('imageBank');
+    expect(validateDocument(document).ok).toBe(true);
+    const provenance = JSON.parse(result.artifacts.find(a => a.name === 'image-bank.json')!.contents) as { imageBank: unknown };
+    expect(provenance.imageBank).toEqual([{ id: 'bank:good', license: 'CC0 1.0', creator: 'Ana Pérez', sourceUrl: 'https://stocksnap.io/photo/good', sha256: sha(GOOD) }]);
     const plain = await new NativeExporter().export(imageDocument('bank:good'));
-    expect(JSON.parse(plain.artifacts[0]!.contents)).not.toHaveProperty('imageBank');
+    expect(plain.artifacts.map(a => a.name)).toEqual(['design.codex.json']);
+  });
+
+  it('Vue export uses the reviewed catalog alt text and a Map lookup', async () => {
+    const { bank } = await fixtureBank();
+    const result = await new VueExporter(bank).export(imageDocument('bank:good'));
+    const assets = result.artifacts.find(a => a.name === 'src/image-assets.ts')!.contents;
+    expect(assets).toContain('new Map');
+    expect(assets).toContain('"Alt good"');
   });
 });
 

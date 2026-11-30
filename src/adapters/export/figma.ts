@@ -160,7 +160,7 @@ function fidelityFor(document: DesignDocument): FidelityEntry[] {
     }
     if (node.kind === 'image' || node.kind === 'icon') {
       add(`node-kind:${node.kind}`, 'omitted', 'warning', node.id, 'The target layer is omitted because asset data is not bundled; geometry and styling remain in native JSON.');
-      add(node.kind === 'image' ? 'image-asset' : 'icon-library-asset', 'omitted', 'warning', node.id, 'Asset data is not bundled and no target layer is created.');
+      add(node.kind === 'image' ? 'image-asset' : 'icon-library-asset', 'omitted', 'warning', node.id, node.kind === 'image' ? 'This Figma script does not create image fills yet, so no target layer is created; the bank photograph and its attribution are included in the Vue and native exports.' : 'Asset data is not bundled and no target layer is created.');
       continue;
     }
     const definition = node.kind === 'component-instance' ? document.components[node.componentId] : undefined;
