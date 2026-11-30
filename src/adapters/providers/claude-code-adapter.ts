@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentStatus, CodingAgent, CodingAgentEvent, CodingAgentRequest, Diagnostic, RunState } from '../../domain/types.js';
+import { createClaudeDraftReader } from './draft-tracker.js';
 import { parseClaudeTelemetry } from './claude-telemetry.js';
 import type { ProviderEffort } from '../../domain/providers.js';
 import { killCliHandle, runCliTransport, type CliProcessHandle, type CliTransportOptions, type CliTransportResult } from './cli-transport.js';
@@ -23,6 +24,7 @@ type ActiveRun = CliProcessHandle & { state: RunState; startedAt: string; finish
 const CLAUDE_EFFORTS: readonly ProviderEffort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 export class ClaudeCodeAdapter implements CodingAgent {
+  readonly liveDrafts = true;
   private readonly runs = new Map<string, ActiveRun>();
   private readonly options: ClaudeCodeAdapterOptions & { executable: string };
 
@@ -54,8 +56,24 @@ export class ClaudeCodeAdapter implements CodingAgent {
       let stdout: CliTransportResult | null;
       const startedMs = Date.now();
       yield { type: 'attempt-input', runId: request.runId, prompt };
+      const drafts = createClaudeDraftReader(request.runId, capabilities);
+      const pending: CodingAgentEvent[] = [];
+      let wake: (() => void) | undefined;
       try {
-        stdout = await runCliTransport({ executable: this.options.executable, args, prompt, env: claudeEnvironment(this.options.authSource, this.options.credential), cwd: workingDirectory, signal, handle: run, options: { ...this.options, timeoutMs: designGenerationTimeout(request, this.options.timeoutMs), allowNonzeroExit: true } });
+        const transport = runCliTransport({
+          executable: this.options.executable, args, prompt, env: claudeEnvironment(this.options.authSource, this.options.credential), cwd: workingDirectory, signal, handle: run,
+          options: { ...this.options, timeoutMs: designGenerationTimeout(request, this.options.timeoutMs), allowNonzeroExit: true },
+          onStdout: chunk => { pending.push(...drafts.feed(chunk)); wake?.(); },
+        });
+        const state: { settled: boolean; outcome?: { ok: true; value: CliTransportResult | null } | { ok: false; error: unknown } } = { settled: false };
+        void transport.then(value => { state.outcome = { ok: true, value }; }, error => { state.outcome = { ok: false, error }; }).finally(() => { state.settled = true; wake?.(); });
+        while (!state.settled || pending.length > 0) {
+          if (pending.length > 0) { yield pending.shift()!; continue; }
+          await new Promise<void>(resolve => { wake = resolve; if (state.settled || pending.length > 0) resolve(); });
+        }
+        if (!state.outcome) throw new ProviderAdapterError('Claude Code transport ended without a result.', 'agent.process_error');
+        if (!state.outcome.ok) throw state.outcome.error;
+        stdout = state.outcome.value;
       } finally { await rm(workingDirectory, { recursive: true, force: true }).catch(() => undefined); }
       if (run.cancelRequested || signal.aborted || stdout === null) { run.state = 'CANCELLED'; run.finishedAt = new Date().toISOString(); yield lifecycleEvents(request.runId, 'CANCELLED'); return; }
       run.state = 'VALIDATING_OPERATIONS'; yield lifecycleEvents(request.runId, 'VALIDATING_OPERATIONS');

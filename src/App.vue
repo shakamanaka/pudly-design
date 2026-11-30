@@ -22,6 +22,7 @@ import ProjectExplorer from './ui/components/ProjectExplorer.vue';
 import RunsPanel from './ui/components/RunsPanel.vue';
 import type { ProviderSelection } from './domain/providers';
 import LayerTreeNode from './ui/components/LayerTreeNode.vue';
+import LiveBuildCanvas from './ui/components/LiveBuildCanvas.vue';
 import { desktopPrototype, saveDesktopArtifact } from './ui/services/desktop-prototype';
 import {
   getCommittedRevision,
@@ -392,6 +393,66 @@ async function submitPrompt(request = prompt.value) {
   finally { runStarting.value = false; }
 }
 const terminalStates = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'ROLLED_BACK']);
+
+// Live build view: an unvalidated, in-memory draft polled while the provider generates. Never part of the document.
+const LIVE_HIDDEN_KEY = 'pudly.liveView.hidden';
+const DRAFT_POLL_MS = 400;
+const generatingStates = new Set(['QUEUED', 'PLANNING', 'RUNNING', 'VALIDATING_OPERATIONS']);
+function readLiveHidden(): boolean { try { return localStorage.getItem(LIVE_HIDDEN_KEY) === '1'; } catch { return false; } }
+const liveHidden = ref(readLiveHidden());
+function toggleLiveView() {
+  liveHidden.value = !liveHidden.value;
+  try { localStorage.setItem(LIVE_HIDDEN_KEY, liveHidden.value ? '1' : '0'); } catch { /* storage may be unavailable */ }
+}
+const draftOperations = shallowRef<Operation[]>([]);
+const draftResets = ref(0);
+const draftLive = ref<boolean | null>(null);
+const draftBase = shallowRef<DesignDocument | null>(null);
+let draftEpoch = 0;
+const runGenerating = computed(() => activeRun.value !== null && generatingStates.has(activeRun.value.state));
+const liveOverlayVisible = computed(() => runGenerating.value && draftLive.value === true && !liveHidden.value && draftOperations.value.length > 0 && draftBase.value !== null);
+function clearDraft() {
+  draftEpoch += 1;
+  draftOperations.value = [];
+  draftResets.value = 0;
+  draftLive.value = null;
+  draftBase.value = null;
+}
+async function pollDraft(runId: string) {
+  clearDraft();
+  const epoch = draftEpoch;
+  const current = () => !disposed && epoch === draftEpoch && activeRun.value?.id === runId && runGenerating.value;
+  let cursor = 0;
+  let seen: { attempt: number; provider: number; resets: number } | undefined;
+  while (current()) {
+    try {
+      const draft = await localApi.getDraft(runId, cursor);
+      if (!current()) return;
+      draftLive.value = draft.live;
+      const changed = seen !== undefined && (draft.resets !== seen.resets || draft.attemptIndex !== seen.attempt || draft.providerAttempt !== seen.provider);
+      seen = { attempt: draft.attemptIndex, provider: draft.providerAttempt, resets: draft.resets };
+      if (changed || draft.total < cursor) {
+        // The draft restarted (provider retry or composition repair): replay it from the start.
+        cursor = 0;
+        draftOperations.value = [];
+        draftResets.value += 1;
+        continue;
+      }
+      if (draft.operations.length > 0) {
+        draftBase.value ??= documentModel.value;
+        draftOperations.value = [...draftOperations.value, ...draft.operations];
+        cursor = draft.total;
+      }
+    } catch {
+      if (!current()) return;
+    }
+    await wait(DRAFT_POLL_MS);
+  }
+}
+watch(() => (runGenerating.value ? activeRun.value?.id ?? null : null), (id) => {
+  if (id) void pollDraft(id);
+  else clearDraft();
+}, { immediate: true });
 function showRunOutcome(run: AgentRunRecord, events: RunResponse['events'] = []) {
   if (run.state === 'SUCCEEDED') notice.value = `Design saved at revision ${run.committedRevision ?? getCommittedRevision(events) ?? 'current'}.`;
   else if (run.state === 'CANCELLED') notice.value = 'Generation cancelled. The saved design remains available.';
@@ -848,6 +909,23 @@ watch(() => documentModel.value?.id, (id) => {
           <div class="run-sidebar__state">
             {{ runPhaseLabel }}
           </div>
+          <button
+            v-if="runGenerating && draftLive === true"
+            class="text-button"
+            type="button"
+            data-testid="live-toggle"
+            :aria-pressed="!liveHidden"
+            @click="toggleLiveView"
+          >
+            {{ liveHidden ? 'Show live view' : 'Hide live view' }}
+          </button>
+          <p
+            v-else-if="runGenerating && draftLive === false"
+            class="live-note"
+            data-testid="live-unavailable"
+          >
+            Live view is unavailable for this provider.
+          </p>
           <details class="context-details">
             <summary>Run context</summary>
             <p>Base revision {{ activeRun.baseRevision }} · {{ activeRun.selectedNodeIds.length }} selected</p>
@@ -1012,6 +1090,20 @@ watch(() => documentModel.value?.id, (id) => {
             class="canvas-state"
           >
             <p>This project has no active page.</p>
+          </div>
+          <div
+            v-else-if="liveOverlayVisible && draftBase"
+            class="live-shell"
+            data-testid="live-overlay"
+            :style="{ width: `${viewportWidth * zoom}px`, maxWidth: '100%' }"
+          >
+            <LiveBuildCanvas
+              :base-document="draftBase"
+              :operations="draftOperations"
+              :page-id="page.id"
+              :viewport-width="viewportWidth"
+              :reset="draftResets"
+            />
           </div>
           <div
             v-else
@@ -1261,6 +1353,7 @@ watch(() => documentModel.value?.id, (id) => {
 .run-sidebar-section { flex: 0 1 38%; min-height: 0; max-height: 38%; overflow: auto; overscroll-behavior: contain; padding: 13px 13px 16px; background: #191b22; border-top: 1px solid #30323b; }.run-sidebar-section .section-title { padding: 0 0 9px; }.run-sidebar__request { overflow-wrap: anywhere; color: #b7bac3; font-size: 11px; line-height: 1.5; }.run-sidebar__state { margin-top: 7px; color: #a5a4ff; font-size: 11px; }.context-details { margin-top: 11px; color: #9b9eaa; font-size: 10px; }.context-details summary { cursor: pointer; color: #b8bac4; }.context-details p { line-height: 1.5; }.context-details ul { margin: 4px 0; padding-left: 16px; }.event-list { margin: 6px 0 0; padding-left: 16px; max-height: 90px; overflow: auto; line-height: 1.5; }.text-button { display: block; border: 0; padding: 5px 0 0; color: #a8a5ff; background: transparent; font-size: 10px; cursor: pointer; }
 .editor-center { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; background: #25272f; }
 .canvas-toolbar { height: 42px; flex: 0 0 42px; display: flex; align-items: center; justify-content: space-between; padding: 0 11px; border-bottom: 1px solid #33353e; background: #202229; }.canvas-toolbar__left, .canvas-toolbar__middle, .canvas-toolbar__right { display: flex; align-items: center; gap: 4px; }.canvas-toolbar__middle { position: absolute; left: 50%; transform: translateX(-50%); }.canvas-toolbar button { height: 28px; padding: 0 9px; border: 1px solid transparent; }.canvas-toolbar button:hover:not(:disabled) { color: #f1f0ff; background: #2e303a; }.canvas-toolbar button:disabled { opacity: .4; cursor: not-allowed; }.canvas-toolbar .danger-tool { color: #b58d8d; font-size: 14px; }.current-page-label { color: #babdc6; font-size: 11px; }.selection-count { padding-left: 8px; border-left: 1px solid #42444e; color: #a6a5ff; font-size: 10px; }.canvas-toolbar__right { gap: 1px; }.canvas-toolbar .zoom-label { min-width: 45px; font: 10px ui-monospace, monospace; color: #9ca0aa; }
+.live-shell { flex: 0 0 auto; }.live-note { margin: 7px 0 0; color: #9b9eaa; font-size: 10px; line-height: 1.5; }
 .canvas-scroll { min-height: 0; flex: 1; overflow: auto; display: flex; align-items: safe center; justify-content: safe center; padding: 44px; background-color: #25272f; background-image: radial-gradient(#3b3d47 0.8px, transparent 0.8px); background-size: 17px 17px; }.canvas-scroll.is-pan-mode { cursor: grab; }.canvas-scroll.is-pan-mode:active { cursor: grabbing; }.canvas-shell { flex: 0 0 auto; position: relative; }
 .page-artboard, :deep(.geometry-review-artboard) { box-sizing: border-box; transform-origin: top left; position: relative; overflow: auto; display: flex; align-items: flex-start; justify-content: flex-start; padding: 0; gap: 0; background: #f4f5f7; color: #25272f; border-radius: 3px; box-shadow: 0 18px 50px rgb(0 0 0 / 34%), 0 0 0 1px rgb(255 255 255 / 10%); }
 .canvas-state { flex: 1; min-height: 300px; display: flex; align-items: center; justify-content: center; flex-direction: column; color: #a2a6b1; text-align: center; }.canvas-state p { font-size: 12px; }.canvas-state--empty { max-width: 390px; margin: auto; }.canvas-state__eyebrow { margin: 18px 0 0; color: #a8a6ff; font-size: 10px!important; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }.canvas-state h1 { margin: 8px 0; color: #ececf2; font-size: 23px; font-weight: 550; letter-spacing: -.02em; }.canvas-state--empty > p:not(.canvas-state__eyebrow) { line-height: 1.6; color: #969aa6; }

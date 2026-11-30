@@ -28,7 +28,7 @@ const EXTENSION_TYPES: Record<string, string> = {
 export type LocalApiService = Pick<ProjectService,
   "getProject" | "getCapabilities" | "createProject" | "apply" | "startRun" | "getRun" | "listRuns" |
   "cancelRun" | "acknowledgeRender" | "undo" | "redo" | "snapshot" | "restore" | "export"
-> & Partial<Pick<ProjectService, "listProjects" | "previewProject" | "openProject" | "removeProject" | "getRunPrompt" | "getRunReplay">>;
+> & Partial<Pick<ProjectService, "listProjects" | "previewProject" | "openProject" | "removeProject" | "getRunPrompt" | "getRunReplay" | "getRunDraft">>;
 
 export type RouterOptions = { staticDirectory?: string; maxBodyBytes?: number; providers?: ProviderConnectionService; port?: number };
 
@@ -286,12 +286,17 @@ export function createLocalApiHandler(service: LocalApiService, options: RouterO
           if (!service.getRunPrompt) throw Object.assign(new Error("Prompt retrieval is unavailable."), { code: "prompt.unavailable" });
           sendText(response, 200, await service.getRunPrompt(promptMatch[1]!, Number(promptMatch[2]))); return;
         }
-        const runMatch = /^\/api\/runs\/([A-Za-z0-9_-]{1,128})(?:\/(cancel|rendered|replay))?$/.exec(pathname);
+        const runMatch = /^\/api\/runs\/([A-Za-z0-9_-]{1,128})(?:\/(cancel|rendered|replay|draft))?$/.exec(pathname);
         if (runMatch && validId(runMatch[1]!)) {
           if (request.method === "GET" && !runMatch[2]) { sendJson(response, 200, service.getRun(runMatch[1]!)); return; }
           if (request.method === "GET" && runMatch[2] === "replay") {
             if (!service.getRunReplay) throw Object.assign(new Error("Replay is unavailable."), { code: "replay.unavailable" });
             sendJson(response, 200, await service.getRunReplay(runMatch[1]!)); return;
+          }
+          if (request.method === "GET" && runMatch[2] === "draft") {
+            if (!service.getRunDraft) throw Object.assign(new Error("Live drafts are unavailable."), { code: "draft.unavailable" });
+            const after = new URL(request.url ?? "/", "http://localhost").searchParams.get("after");
+            sendJson(response, 200, service.getRunDraft(runMatch[1]!, after === null ? 0 : Number(after))); return;
           }
           if (request.method === "POST" && runMatch[2] === "cancel") {
             assertObject(await readJson(request, bodyLimit), []);

@@ -7,6 +7,9 @@ import { CodingAgentError } from "../../domain/agent-error";
 import type { AgentStatus, CodingAgent, CodingAgentEvent, CodingAgentRequest, Diagnostic, OperationType, ProviderUsage, RunState } from "../../domain/types";
 import { compactTelemetry, pickUsage, reportedSessionId } from "../providers/shared";
 import { AgentProtocolError, buildResponseSchema, parseAgentResponse } from "./protocol";
+import { AppServerError, createAppServerTransport, appServerIsolationArgs, verifyIsolation, type AppServerSpawn, type AppServerUsage } from "./app-server-transport";
+import { createIsolatedCodexHome, defaultCodexHome } from "./isolated-home";
+import { createDraftTracker } from "../providers/draft-tracker";
 import { operationReference } from './operation-reference';
 import { buildDesignBrief, designGenerationTimeout } from '../../application/design-brief';
 
@@ -21,7 +24,29 @@ export type CodexCliAdapterOptions = {
   maxPromptBytes?: number;
   tempRoot?: string;
   killGraceMs?: number;
+  /** Use `codex app-server` (live drafts) when isolation verifies; defaults to env PUDLY_CODEX_LIVE (on unless 0/false/off/no). */
+  live?: boolean;
+  /** Source Codex home whose auth.json is copied into the isolated app-server home. */
+  sourceCodexHome?: string;
+  /** Test seams for the app-server path. */
+  appServerSpawn?: AppServerSpawn;
+  verifyAppServerIsolation?: (codexHome: string) => Promise<boolean>;
 };
+
+/** Isolation verification is slow (it starts the server and watches MCP startup), so it is cached per process. */
+const isolationVerdicts = new Map<string, Promise<boolean>>();
+/** Exposed for tests. */
+export function resetAppServerIsolationCache(): void { isolationVerdicts.clear(); }
+
+function liveEnabledByEnvironment(): boolean {
+  return !/^(0|false|off|no)$/i.test((process.env.PUDLY_CODEX_LIVE ?? "").trim());
+}
+
+function toProviderUsage(usage: AppServerUsage | undefined): ProviderUsage | undefined {
+  if (!usage) return undefined;
+  const t = usage.total;
+  return { inputTokens: t.inputTokens, cachedInputTokens: t.cachedInputTokens, cacheWriteInputTokens: t.cacheWriteInputTokens, outputTokens: t.outputTokens, reasoningOutputTokens: t.reasoningOutputTokens };
+}
 
 type ActiveRun = {
   process?: ChildProcessWithoutNullStreams;
@@ -29,6 +54,7 @@ type ActiveRun = {
   startedAt: string;
   finishedAt?: string;
   cancelRequested: boolean;
+  liveAbort?: AbortController;
   outputExceeded: boolean;
   diagnostic?: Diagnostic;
 };
@@ -74,11 +100,21 @@ const SAFE_PROTOCOL_ERRORS: Readonly<Record<string, string>> = {
 
 export class CodexCliAdapter implements CodingAgent {
   private readonly runs = new Map<string, ActiveRun>();
-  private readonly options: Required<CodexCliAdapterOptions>;
+  private readonly options: Required<Omit<CodexCliAdapterOptions, "live" | "sourceCodexHome" | "appServerSpawn" | "verifyAppServerIsolation">>;
   private readonly explicitTimeoutMs: number | undefined;
+  private readonly liveRequested: boolean;
+  private readonly extra: Pick<CodexCliAdapterOptions, "sourceCodexHome" | "appServerSpawn" | "verifyAppServerIsolation">;
+  private verdict: false | undefined;
+
+  /** True while the app-server path is enabled and has not been found non-isolated; exec runs have no drafts. */
+  get liveDrafts(): boolean {
+    return this.liveRequested && this.options.authSource === "chatgpt" && this.verdict === undefined;
+  }
 
   constructor(options: CodexCliAdapterOptions = {}) {
     this.explicitTimeoutMs = options.timeoutMs;
+    this.liveRequested = options.live ?? liveEnabledByEnvironment();
+    this.extra = { ...(options.sourceCodexHome !== undefined ? { sourceCodexHome: options.sourceCodexHome } : {}), ...(options.appServerSpawn ? { appServerSpawn: options.appServerSpawn } : {}), ...(options.verifyAppServerIsolation ? { verifyAppServerIsolation: options.verifyAppServerIsolation } : {}) };
     this.options = {
       executable: options.executable ?? "codex",
       model: options.model ?? "gpt-6.1-sol",
@@ -117,6 +153,10 @@ export class CodexCliAdapter implements CodingAgent {
       outputExceeded: false,
     };
     this.runs.set(request.runId, run);
+    if (this.liveDrafts) {
+      const outcome = yield* this.executeLive(request, signal, run, prompt, capabilities);
+      if (outcome === "done") { if (!run.finishedAt) run.finishedAt = new Date().toISOString(); return; }
+    }
     let tempDirectory: string | undefined;
     let timeout: NodeJS.Timeout | undefined;
     let abortListener: (() => void) | undefined;
@@ -320,6 +360,136 @@ export class CodexCliAdapter implements CodingAgent {
     }
   }
 
+  private appServerEnabled(): Promise<boolean> {
+    const source = this.extra.sourceCodexHome ?? defaultCodexHome();
+    const key = `${this.options.executable}\0${source}`;
+    let verdict = isolationVerdicts.get(key);
+    if (!verdict) {
+      verdict = this.verifyIsolationNow(source).catch(() => false);
+      isolationVerdicts.set(key, verdict);
+    }
+    return verdict.then((ok) => { if (!ok) this.verdict = false; return ok; });
+  }
+
+  private async verifyIsolationNow(source: string): Promise<boolean> {
+    const dir = await mkdtemp(join(this.options.tempRoot, "pudly-codex-verify-"));
+    try {
+      const home = await createIsolatedCodexHome(join(dir, "codex-home"), source);
+      try {
+        if (this.extra.verifyAppServerIsolation) return await this.extra.verifyAppServerIsolation(home.dir);
+        const report = await verifyIsolation({
+          executable: this.options.executable, codexHome: home.dir, args: appServerIsolationArgs(), cwd: dir, model: this.options.model,
+          ...(this.extra.appServerSpawn ? { spawn: this.extra.appServerSpawn } : {}),
+        });
+        return report.isolated;
+      } finally { await home.dispose(); }
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Runs the request through `codex app-server` with an isolated CODEX_HOME, streaming drafts. Returns "fallback"
+   * (having emitted only state events) when the transport cannot be used, so the caller runs `exec` instead.
+   */
+  private async *executeLive(request: CodingAgentRequest, signal: AbortSignal, run: ActiveRun, prompt: string, capabilities: OperationType[]): AsyncGenerator<CodingAgentEvent, "done" | "fallback"> {
+    const state = (value: RunState): CodingAgentEvent => { run.state = value; return { type: "state", runId: request.runId, state: value, at: new Date().toISOString() }; };
+    yield state("QUEUED");
+    if (signal.aborted) { yield state("CANCELLED"); return "done"; }
+    yield state("PLANNING");
+    if (!(await this.appServerEnabled())) return "fallback";
+    if (signal.aborted || run.cancelRequested) { yield state("CANCELLED"); return "done"; }
+    const tempDirectory = await mkdtemp(join(this.options.tempRoot, "codex-design-run-"));
+    const abort = new AbortController();
+    run.liveAbort = abort;
+    const onAbort = () => abort.abort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    let home: Awaited<ReturnType<typeof createIsolatedCodexHome>> | undefined;
+    let drafting = false;
+    let threadId: string | undefined;
+    let usage: AppServerUsage | undefined;
+    let finalText: string | undefined;
+    const spawnedAt = Date.now();
+    const tracker = createDraftTracker(request.runId, capabilities);
+    try {
+      home = await createIsolatedCodexHome(join(tempDirectory, "codex-home"), this.extra.sourceCodexHome);
+      const transport = createAppServerTransport({
+        executable: this.options.executable, codexHome: home.dir, args: appServerIsolationArgs(), maxOutputBytes: this.options.maxOutputBytes,
+        killGraceMs: this.options.killGraceMs, clientVersion: "1",
+        ...(this.extra.appServerSpawn ? { spawn: this.extra.appServerSpawn } : {}),
+      });
+      for await (const event of transport.runTurn({
+        prompt, schema: buildResponseSchema(capabilities, { mode: "strict" }), model: this.options.model,
+        effort: this.options.effort === "default" ? undefined : this.options.effort, cwd: tempDirectory, signal: abort.signal,
+        timeoutMs: designGenerationTimeout(request, this.explicitTimeoutMs),
+      })) {
+        if (event.type === "session") {
+          threadId = event.threadId;
+          yield state("RUNNING");
+          yield { type: "attempt-input", runId: request.runId, prompt };
+        } else if (event.type === "delta") {
+          if (!drafting) { drafting = true; tracker.startAttempt(); yield { type: "progress", runId: request.runId, phase: "RUNNING", message: "Codex is preparing design operations." }; }
+          for (const draft of tracker.push(event.text)) yield draft;
+        } else if (event.type === "usage") usage = event.usage;
+        else finalText = event.text;
+      }
+    } catch (error) {
+      const coded = error instanceof AppServerError ? error.code : undefined;
+      if (run.cancelRequested || signal.aborted || coded === "cancelled") {
+        yield state("CANCELLED");
+        return "done";
+      }
+      // A transport that never produced output (could not start, handshake failed) falls back to exec.
+      if (!drafting && finalText === undefined && coded !== "timeout" && coded !== "output.too_large" && coded !== "turn.failed") return "fallback";
+      const mapped = coded === "timeout"
+        ? new CodexAdapterError("Generation took longer than the configured time limit. Try generating a smaller section; your saved design is preserved.", "agent.timeout")
+        : coded === "output.too_large"
+          ? new CodexAdapterError("Codex output exceeded the configured size limit.", "agent.output_too_large")
+          : coded === "turn.failed"
+            ? new CodexAdapterError("Codex reported a failed turn. Review the request and retry.", "codex.turn_failed")
+            : new CodexAdapterError("Codex could not be started or its process failed. Check that the configured CLI is available.", "agent.process_error");
+      const diagnostic: Diagnostic = { code: mapped.code, message: mapped.message, severity: "error" };
+      run.diagnostic = diagnostic;
+      run.finishedAt = new Date().toISOString();
+      yield { type: "diagnostic", runId: request.runId, diagnostic };
+      yield state("FAILED");
+      throw mapped;
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      delete run.liveAbort;
+      // Always return a possibly rotated OAuth token to the real auth.json, then delete the isolated home.
+      await home?.dispose();
+      await rm(tempDirectory, { recursive: true, force: true }).catch(() => undefined);
+    }
+    const reported = toProviderUsage(usage);
+    const telemetry = compactTelemetry({
+      ...(reported ? { usage: reported } : {}),
+      ...(threadId && reportedSessionId(threadId) ? { providerSessionId: reportedSessionId(threadId)! } : {}),
+      wallClockMs: Date.now() - spawnedAt,
+    });
+    if (telemetry) yield { type: "telemetry", runId: request.runId, telemetry };
+    try {
+      if (run.cancelRequested || signal.aborted) { yield state("CANCELLED"); return "done"; }
+      if (finalText === undefined) throw new CodexAdapterError("Codex completed without a structured response.", "protocol.response_missing");
+      let value: unknown;
+      try { value = JSON.parse(finalText); } catch { throw new CodexAdapterError("Codex final response is not valid JSON.", "protocol.invalid_response"); }
+      const response = parseAgentResponse(value, capabilities);
+      for (const [index, operation] of response.operations.entries()) yield { type: "operation-proposed", runId: request.runId, index, operationType: operation.type };
+      yield state("VALIDATING_OPERATIONS");
+      run.finishedAt = new Date().toISOString();
+      yield { type: "response", response };
+    } catch (error) {
+      const adapterError = error instanceof CodexAdapterError ? error : error instanceof AgentProtocolError ? protocolError(error) : new CodexAdapterError("Codex adapter failed while preparing the structured response.", "agent.adapter_error");
+      const diagnostic: Diagnostic = { code: adapterError.code, message: adapterError.message, severity: "error" };
+      run.diagnostic = diagnostic;
+      run.finishedAt = new Date().toISOString();
+      yield { type: "diagnostic", runId: request.runId, diagnostic };
+      yield state("FAILED");
+      throw adapterError;
+    }
+    return "done";
+  }
+
   private codexRunEnvironment(tempDirectory: string): NodeJS.ProcessEnv {
     const env = codexEnvironment();
     if (this.options.authSource === "openai-api-key") {
@@ -373,6 +543,7 @@ export class CodexCliAdapter implements CodingAgent {
 
   async cancel(runId: string): Promise<void> {
     const run = this.runs.get(runId);
+    if (run?.liveAbort && !run.finishedAt) { run.cancelRequested = true; run.liveAbort.abort(); return; }
     if (!run || run.finishedAt || !run.process) return;
     run.cancelRequested = true;
     const child = run.process;
