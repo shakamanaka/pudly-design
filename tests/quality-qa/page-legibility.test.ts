@@ -77,6 +77,8 @@ describe('page legibility structural checks', () => {
   it('flags white authored text on a cream section background', () => {
     const document = pageWithText(textNode('cta', 'Shop now', { color: literal('#FFFFFF') }), literal('#FFF7E6'));
     expect(codes(document)).toContain('quality.text-contrast');
+    const message = assessPageComposition(document, pageRequest('Build a puppy shop page')).find(issue => issue.code === 'quality.text-contrast')?.message ?? '';
+    expect(message).toMatch(/Failing text: ".*" \(cta\) #FFFFFF on #FFF7E6 is 1\.\d:1, needs 4\.5:1/);
   });
 
   it('accepts white text on dark text-owned, parent, and nested opaque backgrounds', () => {

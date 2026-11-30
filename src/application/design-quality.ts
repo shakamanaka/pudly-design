@@ -75,20 +75,23 @@ function contrastRatio(first: Rgb, second: Rgb): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-function textContrastFails(document: DesignDocument, text: Extract<DesignNode, { kind: 'text' }>, ancestors: DesignNode[]): boolean {
+type ContrastFailure = { ratio: number; required: number; foreground: Rgb; background: Rgb };
+const hexOf = (rgb: Rgb): string => `#${rgb.map(channel => channel.toString(16).padStart(2, '0')).join('').toUpperCase()}`;
+
+function textContrastFails(document: DesignDocument, text: Extract<DesignNode, { kind: 'text' }>, ancestors: DesignNode[]): ContrastFailure | null {
   const foreground = text.style.textColor === undefined
     ? [32, 36, 43] as const
     : opaqueRgb(document, text.style.textColor);
-  if (!foreground) return false;
+  if (!foreground) return null;
 
   const backgroundChain = [text, ...ancestors];
-  if (backgroundChain.some(node => node.style.opacity !== undefined && node.style.opacity !== 1)) return false;
+  if (backgroundChain.some(node => node.style.opacity !== undefined && node.style.opacity !== 1)) return null;
   let background: Rgb | null = null;
   for (const node of backgroundChain) {
     if (node.style.fill === undefined) continue;
     background = opaqueRgb(document, node.style.fill);
     // Unsupported or translucent paint makes the rendered background inconclusive.
-    if (!background) return false;
+    if (!background) return null;
     break;
   }
   background ??= [255, 255, 255]; // Canvas artboard background.
@@ -102,7 +105,9 @@ function textContrastFails(document: DesignDocument, text: Extract<DesignNode, {
     : typography?.fontSizePx ?? 16;
   const weight = text.textStyle.weight ?? typography?.weight ?? 400;
   const largeText = fontSize >= 24 || (fontSize >= 18.66 && weight >= 700);
-  return contrastRatio(foreground, background) < (largeText ? 3 : 4.5);
+  const ratio = contrastRatio(foreground, background);
+  const required = largeText ? 3 : 4.5;
+  return ratio < required ? { ratio, required, foreground, background } : null;
 }
 
 /** Objective composition checks; this is not a certification of visual taste. */
@@ -169,15 +174,18 @@ export function assessPageComposition(document: DesignDocument, request: CodingA
       'At 768px, keep rows with long copy vertical until desktop, or give long text a fill width that fits beside its siblings; short labels can stay in a horizontal row.',
     );
   }
-  let lowContrastText = false;
+  // Name the failing text nodes so a repair can fix them instead of guessing.
+  const lowContrast = new Map<string, string>();
   for (const viewportWidth of [375, 1440]) {
     walkVisiblePage(document, page, viewportWidth, (node, ancestors) => {
-      if (node.kind === 'text' && node.text.trim() && textContrastFails(document, node, ancestors)) lowContrastText = true;
+      if (node.kind !== 'text' || !node.text.trim() || lowContrast.has(node.id)) return;
+      const failure = textContrastFails(document, node, ancestors);
+      if (failure) lowContrast.set(node.id, `${JSON.stringify(node.name.slice(0, 40))} (${node.id}) ${hexOf(failure.foreground)} on ${hexOf(failure.background)} is ${failure.ratio.toFixed(1)}:1, needs ${failure.required}:1`);
     });
   }
-  if (lowContrastText) error(
+  if (lowContrast.size) error(
     'quality.text-contrast',
-    'Give authored text at least 4.5:1 contrast, or 3:1 for large text (24px regular or 18.66px bold). Use a readable foreground and an opaque text or parent fill; light action text needs a visibly dark filled surface.',
+    `Give authored text at least 4.5:1 contrast, or 3:1 for large text (24px regular or 18.66px bold). Use a readable foreground and an opaque text or parent fill; light action text needs a visibly dark filled surface. Failing text: ${[...lowContrast.values()].slice(0, 6).join('; ')}${lowContrast.size > 6 ? `; and ${lowContrast.size - 6} more` : ''}.`,
   );
   let unboundedVector = false;
   let displacedFillVector = false;
