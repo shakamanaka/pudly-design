@@ -1,4 +1,5 @@
 import type { DesignNode, DesignToken, Diagnostic, Layout, Measure, ResponsiveRule, TokenReference } from './types.js';
+import { hasValidAssetIdShape } from './image-bank.js';
 import { addDiagnostic, hasOnlyKeys, isFiniteNumber, isNonNegativeInteger, isRecord } from './validation-utils.js';
 
 export const DOCUMENT_KEYS = ['schemaVersion', 'id', 'name', 'revision', 'pageOrder', 'pages', 'nodes', 'tokens', 'components', 'metadata'];
@@ -337,6 +338,10 @@ export function validateNode(node: unknown, path: string, ds: Diagnostic[], toke
     valid = validateTextStyle(node.textStyle, `${path}.textStyle`, ds, tokens) && valid;
   } else if (kind === 'image') {
     valid = stringField(node.assetId, `${path}.assetId`, ds) && valid;
+    if (typeof node.assetId === 'string' && !hasValidAssetIdShape(node.assetId)) {
+      addDiagnostic(ds, 'image.asset-id', 'A bank asset id must look like bank:<id> with a lowercase kebab-case id of at most 40 characters.', `${path}.assetId`);
+      valid = false;
+    }
     if (!['cover', 'contain', 'fill'].includes(String(node.fit))) valid = false;
   } else if (kind === 'icon') {
     valid = stringField(node.libraryId, `${path}.libraryId`, ds) && valid;

@@ -7,3 +7,4 @@ export { validateProjectEnvelope, validateEnvelope } from './envelope.js';
 export { createDefaultDesignSystem, DEFAULT_COMPONENT_CATALOG } from './default-system.js';
 export { validateDesignSystem, DEFAULT_DESIGN_SYSTEM_POLICY } from './design-system-policy.js';
 export { validateAgentRunRecord, validateRenderReview, MAX_RUN_RECORD_BYTES } from './run-record.js';
+export { BANK_ASSET_PREFIX, BANK_ID_PATTERN, BANK_ASSET_ID_PATTERN, bankAssetId, isBankAssetId, hasValidAssetIdShape } from './image-bank.js';

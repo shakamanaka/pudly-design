@@ -11,7 +11,7 @@ export class AgentProtocolError extends Error {
 
 type Schema = Record<string, unknown>;
 export type SchemaMode = "strict" | "relaxed";
-export type ResponseSchemaOptions = { mode?: SchemaMode };
+export type ResponseSchemaOptions = { mode?: SchemaMode; /** Offered `bank:<id>` asset ids. When non-empty, `image` nodes are creatable and constrained to exactly these ids. */ imageAssetIds?: readonly string[] };
 
 const str: Schema = { type: "string" };
 const nonEmpty: Schema = { type: "string", minLength: 1 };
@@ -27,7 +27,7 @@ class Optional { constructor(readonly schema: Schema, readonly nullableInStrict:
 const opt = (schema: Schema): Optional => new Optional(schema, true);
 const dflt = (schema: Schema): Optional => new Optional(schema, false);
 
-function buildOperationSchemas(mode: SchemaMode): Record<OperationType, Schema> {
+function buildOperationSchemas(mode: SchemaMode, imageAssetIds: readonly string[] = []): Record<OperationType, Schema> {
   const obj = (properties: Record<string, Schema | Optional>): Schema => {
     const members: Record<string, Schema> = {}; const required: string[] = [];
     for (const [key, member] of Object.entries(properties)) {
@@ -71,6 +71,7 @@ function buildOperationSchemas(mode: SchemaMode): Record<OperationType, Schema> 
     obj({ type: enumeration("node.create"), kind: enumeration("text"), ...createBase, text: textContent, textStyle: opt(textStyle) }),
     obj({ type: enumeration("node.create"), kind: enumeration("vector"), ...createBase, pathData: { type: "string", minLength: 1, maxLength: 8192 }, viewBox }),
     obj({ type: enumeration("node.create"), kind: enumeration("component-instance"), ...createBase, componentId: nonEmpty, variantId: nonEmpty, propertyOverrides: dflt(propertyEntries), nodeOverrides: dflt(overrideEntries), slotChildren: dflt(slotEntries) }),
+    ...(imageAssetIds.length > 0 ? [obj({ type: enumeration("node.create"), kind: enumeration("image"), ...createBase, assetId: enumeration(...imageAssetIds), fit: enumeration("cover", "contain", "fill") })] : []),
   ] };
   return {
     "node.create": createWireSchema,
@@ -122,7 +123,8 @@ export function buildResponseSchema(capabilities: readonly OperationType[], opti
   const mode = options.mode ?? "strict";
   const supported = [...new Set(capabilities)];
   if (supported.length === 0) throw new AgentProtocolError("protocol.capability", "At least one operation capability must be negotiated.");
-  const schemas = operationSchemas(mode);
+  const imageAssetIds = [...new Set(options.imageAssetIds ?? [])];
+  const schemas = imageAssetIds.length > 0 ? buildOperationSchemas(mode, imageAssetIds) : operationSchemas(mode);
   const variants = supported.map((capability) => schemas[capability]).filter((schema): schema is Schema => schema !== undefined);
   if (variants.length !== supported.length) throw new AgentProtocolError("protocol.capability", "Cannot build a response schema for an unsupported operation capability.");
   const root: Schema = { type: "object", properties: { operations: arr({ anyOf: variants }), summary: { type: "string", maxLength: MAX_SUMMARY_CHARS } }, required: ["operations", "summary"], additionalProperties: false };
@@ -288,7 +290,7 @@ function lowerResponsive(value: unknown, at: string): ResponsiveRule[] {
 function compileCreate(value: Record<string, unknown>, at: string): Operation {
   const kind = strField(value.kind, `${at}.kind`, true);
   const common = ["type", "id", "name", "kind", "pageId", "parentId", "index", "layout", "style", "visible", "constraints", "responsive"];
-  const kindFields: Record<string, string[]> = { frame: [], group: [], text: ["text", "textStyle"], vector: ["pathData", "viewBox"], "component-instance": ["componentId", "variantId", "propertyOverrides", "nodeOverrides", "slotChildren"] };
+  const kindFields: Record<string, string[]> = { frame: [], group: [], text: ["text", "textStyle"], vector: ["pathData", "viewBox"], image: ["assetId", "fit"], "component-instance": ["componentId", "variantId", "propertyOverrides", "nodeOverrides", "slotChildren"] };
   if (!Object.hasOwn(kindFields, kind)) fail("protocol.shape", `${at}.kind is unsupported.`);
   const allowed = [...common, ...kindFields[kind]!];
   exact(value, allowed, at);
@@ -305,6 +307,12 @@ function compileCreate(value: Record<string, unknown>, at: string): Operation {
   if (value.style !== null) { checkStyle(value.style, `${at}.style`); node.style = lowerStyle(value.style); }
   if (kind === "text") { node.text = strField(value.text, `${at}.text`); node.textStyle = value.textStyle === null ? {} : lowerTextStyle(value.textStyle, `${at}.textStyle`); }
   if (kind === "vector") { node.pathData = checkPathData(value.pathData, `${at}.pathData`); node.viewBox = checkViewBox(value.viewBox, `${at}.viewBox`); }
+  if (kind === "image") {
+    const assetId = strField(value.assetId, `${at}.assetId`, true);
+    if (!/^bank:[a-z0-9-]{1,40}$/.test(assetId)) fail("protocol.shape", `${at}.assetId must be a bank:<id> asset id.`);
+    if (value.fit !== "cover" && value.fit !== "contain" && value.fit !== "fill") fail("protocol.shape", `${at}.fit must be cover, contain or fill.`);
+    node.assetId = assetId; node.fit = value.fit;
+  }
   if (kind === "component-instance") {
     node.componentId = strField(value.componentId, `${at}.componentId`, true); node.variantId = strField(value.variantId, `${at}.variantId`, true);
     node.propertyOverrides = entries(value.propertyOverrides, `${at}.propertyOverrides`, (v, p) => { if (typeof v === "string" || typeof v === "boolean" || typeof v === "number") return; if (!record(v)) fail("protocol.shape", `${p} is not a property value.`); exact(v, ["kind", "tokenId"], p); if (v.kind !== "token") fail("protocol.shape", `${p}.kind must be token.`); strField(v.tokenId, `${p}.tokenId`, true); });

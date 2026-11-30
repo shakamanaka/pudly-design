@@ -11,7 +11,8 @@ import { AppServerError, createAppServerTransport, appServerIsolationArgs, verif
 import { createIsolatedCodexHome, defaultCodexHome, ISOLATED_HOME_PREFIX, sweepStaleIsolatedHomes } from "./isolated-home";
 import { createDraftTracker } from "../providers/draft-tracker";
 import { operationReference } from './operation-reference';
-import { buildDesignBrief, designGenerationTimeout } from '../../application/design-brief';
+import { buildDesignBrief, designGenerationTimeout, serializeRequest } from '../../application/design-brief';
+import { offeredAssetIds } from '../../application/image-bank';
 
 export type CodexCliAdapterOptions = {
   executable?: string;
@@ -260,7 +261,7 @@ export class CodexCliAdapter implements CodingAgent {
         await mkdir(codexHome, { recursive: true, mode: 0o700 });
         await this.loginWithApiKey(codexHome, run, signal);
       }
-      await writeFile(schemaPath, JSON.stringify(buildResponseSchema(capabilities, { mode: "strict" })), { encoding: "utf8", flag: "wx", mode: 0o600 });
+      await writeFile(schemaPath, JSON.stringify(buildResponseSchema(capabilities, { mode: "strict", imageAssetIds: offeredAssetIds(request) })), { encoding: "utf8", flag: "wx", mode: 0o600 });
       if (signal.aborted || run.cancelRequested) { setState("CANCELLED"); yield* events.splice(0); return; }
 
       const args = [
@@ -487,7 +488,7 @@ export class CodexCliAdapter implements CodingAgent {
         ...(this.extra.appServerSpawn ? { spawn: this.extra.appServerSpawn } : {}),
       });
       for await (const event of transport.runTurn({
-        prompt, schema: buildResponseSchema(capabilities, { mode: "strict" }), model: this.options.model,
+        prompt, schema: buildResponseSchema(capabilities, { mode: "strict", imageAssetIds: offeredAssetIds(request) }), model: this.options.model,
         effort: this.options.effort === "default" ? undefined : this.options.effort, cwd: tempDirectory, signal: abort.signal,
         timeoutMs: designGenerationTimeout(request, this.explicitTimeoutMs), developerInstructions: CODEX_DEVELOPER_INSTRUCTIONS,
       })) {
@@ -657,7 +658,7 @@ export class CodexCliAdapter implements CodingAgent {
       "Use operations to create or edit the design. The application will validate all output and may reject it.",
       operationReference(request, "strict"),
       "Input JSON follows:",
-      JSON.stringify(request),
+      serializeRequest(request),
     ].join("\n");
   }
 }

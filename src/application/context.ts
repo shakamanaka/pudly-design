@@ -1,5 +1,5 @@
 import { DEFAULT_COMPONENT_CATALOG, DEFAULT_DESIGN_SYSTEM_POLICY } from '../domain/index';
-import type { CodingAgentRequest, DesignDocument, DesignNode } from '../domain/index';
+import type { CodingAgentRequest, DesignDocument, DesignNode, ImageBankOffer } from '../domain/index';
 
 export function collectSubtree(document: DesignDocument, roots: string[]): string[] {
   const found = new Set<string>();
@@ -16,7 +16,7 @@ export function collectSubtree(document: DesignDocument, roots: string[]): strin
   return [...found];
 }
 
-export function buildContext(document: DesignDocument, runId: string, prompt: string, selectedNodeIds: string[], capabilities: string[], requestedPageId?: string): CodingAgentRequest {
+export function buildContext(document: DesignDocument, runId: string, prompt: string, selectedNodeIds: string[], capabilities: string[], requestedPageId?: string, imageOffers: readonly ImageBankOffer[] = []): CodingAgentRequest {
   const selectedPages = selectedNodeIds.length ? document.pageOrder.filter(id => {
     const page = document.pages[id];
     const members = new Set(collectSubtree(document, page?.rootNodeIds ?? []));
@@ -64,5 +64,6 @@ export function buildContext(document: DesignDocument, runId: string, prompt: st
       policy: structuredClone(DEFAULT_DESIGN_SYSTEM_POLICY),
       catalog: structuredClone(DEFAULT_COMPONENT_CATALOG),
     },
+    ...(imageOffers.length ? { imageBank: { offered: structuredClone([...imageOffers]) } } : {}),
   };
 }

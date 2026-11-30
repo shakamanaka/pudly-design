@@ -419,6 +419,8 @@ export type OperationDraftEvent = { type: 'operation-draft'; runId: string; prov
 export type DraftResetEvent = { type: 'draft-reset'; runId: string; providerAttempt: number; reason: 'provider-retry' };
 export type DraftBrokenEvent = { type: 'draft-broken'; runId: string; providerAttempt: number };
 export type CodingAgentEvent = RunEvent | AttemptInputEvent | TelemetryEvent | OperationDraftEvent | DraftResetEvent | DraftBrokenEvent | { type: 'response'; response: CodingAgentResponse };
+/** One catalog entry offered to the agent for this request. Kept out of persisted documents. */
+export type ImageBankOffer = { id: string; orientation: 'landscape' | 'portrait' | 'square'; width: number; height: number; alt: string; tags: string[] };
 export type CodingAgentRequest = {
   runId: string;
   documentId: DocumentId;
@@ -429,6 +431,8 @@ export type CodingAgentRequest = {
   resolvedContext: ContextReference[];
   operationCapabilities: string[];
   designSystemContext?: { policy: DesignSystemPolicy; catalog: Record<string, { semanticRole: string; description: string; usageRules: string[] }> };
+  /** Ranked subset of the curated image bank. `image` nodes may only reference these ids (as `bank:<id>`). */
+  imageBank?: { offered: ImageBankOffer[] };
 };
 export type CodingAgentResponse = { operations: Operation[]; summary?: string };
 export type AgentStatus = { runId: string; state: RunState; startedAt?: string; finishedAt?: string };

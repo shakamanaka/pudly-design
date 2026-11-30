@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BankImage from './BankImage.vue';
 import { computed } from 'vue';
 import type { DesignDocument, Layout, NodeId } from '../../domain/types';
 import { nodeStyle, parentLayoutFor, resolveComponent, resolveNode } from '../rendering';
@@ -78,17 +79,11 @@ function select(event: MouseEvent | KeyboardEvent) {
       <span class="canvas-node__text">{{ node.text }}</span>
     </template>
     <template v-else-if="node.kind === 'image'">
-      <div
-        class="canvas-node__media"
-        role="img"
-        :aria-label="node.name"
-      >
-        <span
-          class="canvas-node__media-icon"
-          aria-hidden="true"
-        >▧</span>
-        <span>{{ node.name || 'Image asset' }}</span>
-      </div>
+      <BankImage
+        :asset-id="node.assetId"
+        :name="node.name"
+        :fit="node.fit"
+      />
     </template>
     <template v-else-if="node.kind === 'icon'">
       <div

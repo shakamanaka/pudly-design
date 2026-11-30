@@ -2,7 +2,8 @@ import { CodingAgentError } from '../../domain/agent-error.js';
 import type { CodingAgentRequest, CodingAgentResponse, Diagnostic, OperationType, ProviderTelemetry, ProviderUsage, RunEvent, RunState } from '../../domain/types.js';
 import { AgentProtocolError, buildResponseSchema, parseAgentResponse, type SchemaMode } from '../codex/protocol.js';
 import { operationReference } from '../codex/operation-reference.js';
-import { buildDesignBrief } from '../../application/design-brief.js';
+import { buildDesignBrief, serializeRequest } from '../../application/design-brief.js';
+import { offeredAssetIds } from '../../application/image-bank.js';
 
 export const DEFAULT_PROVIDER_TIMEOUT_MS = 300_000;
 export const MAX_PROVIDER_OUTPUT_BYTES = 1_048_576;
@@ -19,7 +20,7 @@ export function providerPrompt(request: CodingAgentRequest, providerName: string
   const capabilities = [...new Set(request.operationCapabilities)];
   if (capabilities.some(value => !KNOWN_OPERATIONS.has(value as OperationType))) throw new ProviderAdapterError('The run requested an unsupported design operation capability.', 'capability.unsupported');
   const typed = capabilities as OperationType[];
-  const schema = buildResponseSchema(typed, { mode });
+  const schema = buildResponseSchema(typed, { mode, imageAssetIds: offeredAssetIds(request) });
   const toolInstruction = providerName.trim().toLowerCase() === 'claude code'
     ? "Return only the JSON object required by the supplied schema. Use Claude Code's built-in StructuredOutput mechanism required for this schema-constrained response; it is the only permitted tool-like mechanism. Do not use filesystem, network, command-execution, or any other tools."
     : 'Return only the JSON object required by the supplied schema. Do not write files, use tools, or run commands.';
@@ -31,7 +32,7 @@ export function providerPrompt(request: CodingAgentRequest, providerName: string
     'Use operations to create or edit the design. The application validates all output and may reject it.',
     operationReference(request, mode),
     'Input JSON follows:',
-    JSON.stringify(request),
+    serializeRequest(request),
   ].join('\n');
   if (Buffer.byteLength(prompt, 'utf8') > MAX_PROVIDER_PROMPT_BYTES) throw new ProviderAdapterError('The scoped design prompt exceeds the configured size limit.', 'prompt.too_large');
   return { prompt, capabilities: typed, schema };
