@@ -23,3 +23,4 @@ test-results/
 
 # Image bank files (fetched by npm run image-bank:fetch)
 image-bank/files/
+image-bank/.cache/
