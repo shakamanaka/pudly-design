@@ -7,6 +7,10 @@ const servers: Array<ReturnType<typeof createServer>> = [];
 
 async function startRouter(maxBodyBytes = 1024) {
   const service = {
+    getRunDraft: (id: string, after: number) => {
+      if (id !== 'live-run') throw Object.assign(new Error('Generation was not found.'), { code: 'run.missing' });
+      return { attemptIndex: 0, providerAttempt: 0, total: 3, operations: [{ n: after }], broken: false, resets: 0, live: true, state: 'RUNNING' };
+    },
     getProject: () => null,
     getCapabilities: () => ({ operationTypes: ["node.create"], exportTargets: ["native"], nodeKinds: ["frame"] }),
     startRun: async () => ({ runId: 'test-run' }),
@@ -52,6 +56,15 @@ afterEach(async () => {
 });
 
 describe("local API request boundary", () => {
+  it("serves the in-memory run draft with an incremental cursor, 404 for unknown runs, and the loopback policy", async () => {
+    const { port } = await startRouter();
+    const ok = await send(port, 'GET', '/api/runs/live-run/draft?after=2');
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(ok.body)).toMatchObject({ total: 3, operations: [{ n: 2 }], live: true, state: 'RUNNING' });
+    expect(JSON.parse((await send(port, 'GET', '/api/runs/live-run/draft')).body).operations).toEqual([{ n: 0 }]);
+    expect((await send(port, 'GET', '/api/runs/nope/draft')).status).toBe(404);
+    expect((await send(port, 'GET', '/api/runs/live-run/draft', { origin: 'https://evil.example' })).status).toBe(403);
+  });
   it("accepts opaque semantic references in bounded JSON without treating them as paths", async () => {
     const { port } = await startRouter();
     const result = await send(port, 'POST', '/api/runs', { origin: 'http://localhost:5173', body: JSON.stringify({ prompt: 'Edit selection', selectedNodeIds: ['hero.heading', 'action:label', 'café'], expectedRevision: 0, pageId: 'page.one' }) });

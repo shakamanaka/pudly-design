@@ -414,7 +414,11 @@ export type RenderReviewResult = {
 /** Adapter-only events. The application consumes them; they are never listed as public run events. */
 export type AttemptInputEvent = { type: 'attempt-input'; runId: string; prompt: string };
 export type TelemetryEvent = { type: 'telemetry'; runId: string; telemetry: ProviderTelemetry };
-export type CodingAgentEvent = RunEvent | AttemptInputEvent | TelemetryEvent | { type: 'response'; response: CodingAgentResponse };
+/** Live, unvalidated draft of one provider attempt. Observational only: never persisted, never authoritative. */
+export type OperationDraftEvent = { type: 'operation-draft'; runId: string; providerAttempt: number; index: number; operation: Operation };
+export type DraftResetEvent = { type: 'draft-reset'; runId: string; providerAttempt: number; reason: 'provider-retry' };
+export type DraftBrokenEvent = { type: 'draft-broken'; runId: string; providerAttempt: number };
+export type CodingAgentEvent = RunEvent | AttemptInputEvent | TelemetryEvent | OperationDraftEvent | DraftResetEvent | DraftBrokenEvent | { type: 'response'; response: CodingAgentResponse };
 export type CodingAgentRequest = {
   runId: string;
   documentId: DocumentId;
@@ -492,6 +496,8 @@ export type ExportResult = {
   diagnostics: Diagnostic[];
 };
 export interface CodingAgent {
+  /** True when this adapter streams `operation-draft` events for a live build view. */
+  readonly liveDrafts?: boolean;
   execute(
     request: CodingAgentRequest,
     signal: AbortSignal,

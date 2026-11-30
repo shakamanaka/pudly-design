@@ -15,6 +15,8 @@ export async function runCliTransport(input: {
   signal: AbortSignal;
   handle: CliProcessHandle;
   options?: CliTransportOptions;
+  /** Observes stdout as it arrives (e.g. for live drafts). Must not throw. */
+  onStdout?: (chunk: string) => void;
 }): Promise<CliTransportResult | null> {
   const timeoutMs = input.options?.timeoutMs ?? 300_000;
   const maxOutputBytes = input.options?.maxOutputBytes ?? MAX_PROVIDER_OUTPUT_BYTES;
@@ -56,7 +58,9 @@ export async function runCliTransport(input: {
   child.stdout.on('data', (chunk: Buffer) => {
     outputBytes += chunk.byteLength;
     if (outputBytes + stderrBytes > maxOutputBytes) { processError = new ProviderAdapterError('Provider output exceeded the configured size limit.', 'agent.output_too_large'); terminate(); return; }
-    stdout += chunk.toString('utf8');
+    const text = chunk.toString('utf8');
+    stdout += text;
+    try { input.onStdout?.(text); } catch { /* observers never fail the run */ }
   });
   child.stderr.on('data', (chunk: Buffer) => {
     stderrBytes += chunk.byteLength;

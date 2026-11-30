@@ -42,6 +42,7 @@ export type ExportResponse = {
 };
 export type CreateProjectResponse = ProjectResponse & { project: PersistedProjectEnvelope };
 
+export type DraftResponse = { attemptIndex: number; providerAttempt: number; total: number; operations: Operation[]; broken: boolean; resets: number; live: boolean; state: string };
 export type ReplayResponse = { baseDocument: DesignDocument; operations: Operation[]; committedRevision: number };
 
 export class LocalApiError extends Error {
@@ -157,6 +158,7 @@ export const localApi = {
     const text = await requestText(`/runs/${encodeURIComponent(runId)}/attempts/${attempt}/prompt`);
     return text;
   },
+  getDraft: (runId: string, after = 0) => request<DraftResponse>(`/runs/${encodeURIComponent(runId)}/draft?after=${Math.max(0, Math.floor(after))}`),
   getReplay: (runId: string) => request<ReplayResponse>(`/runs/${encodeURIComponent(runId)}/replay`),
   history: (action: 'undo' | 'redo', expectedRevision: number) =>
     request<ProjectResponse>(`/history/${action}`, json({ expectedRevision })),

@@ -14,6 +14,7 @@ import type {
 import { MAX_PROMPT_ARTIFACT_BYTES, type RunArtifactStore } from './run-artifacts';
 import { sealEnvelope } from './integrity';
 import { buildContext, collectSubtree } from './context';
+import type { CodingAgentEvent as CodingAgentEventLike } from '../domain/types';
 import type { ProjectLibrary, ProjectSummary } from './project-library';
 
 export interface ProjectPersistence extends DesignPersistence {
@@ -26,7 +27,11 @@ export interface ProjectPersistence extends DesignPersistence {
 export class ApplicationError extends Error {
   constructor(readonly code: string, message: string) { super(message); this.name = 'ApplicationError'; }
 }
-type ManagedRun = { agent?: CodingAgent; record: AgentRunRecord; events: RunEvent[]; abort: AbortController; renderTimer?: ReturnType<typeof setTimeout>; activeAttemptId?: string; stateSequence?: Promise<void> };
+/** Live, unvalidated draft of the attempt in progress. In memory only: never persisted, exported or put in history. */
+type RunDraft = { attemptIndex: number; providerAttempt: number; operations: Operation[]; broken: boolean; resets: number; live: boolean };
+export type RunDraftView = { attemptIndex: number; providerAttempt: number; total: number; operations: Operation[]; broken: boolean; resets: number; live: boolean; state: RunState };
+const MAX_DRAFT_OPERATIONS = 500;
+type ManagedRun = { draft?: RunDraft; agent?: CodingAgent; record: AgentRunRecord; events: RunEvent[]; abort: AbortController; renderTimer?: ReturnType<typeof setTimeout>; activeAttemptId?: string; stateSequence?: Promise<void> };
 const terminal = new Set<RunState>(['SUCCEEDED', 'FAILED', 'CANCELLED', 'ROLLED_BACK']);
 const renderedCreationKinds = new Set<string>(['frame', 'group', 'text', 'component-instance', 'vector']);
 const timestamp = (): string => new Date().toISOString();
@@ -335,6 +340,31 @@ export class ProjectService implements ProjectLibrary {
     return exporter.export(structuredClone(this.requireProject().document));
   }
 
+  private resetDraft(managed: ManagedRun, attemptIndex: number, countReset: boolean): void {
+    const previous = managed.draft;
+    managed.draft = { attemptIndex, providerAttempt: 0, operations: [], broken: false, resets: (previous?.resets ?? 0) + (countReset ? 1 : 0), live: (managed.agent ?? this.agent).liveDrafts === true };
+  }
+  private applyDraftEvent(managed: ManagedRun, event: Extract<CodingAgentEventLike, { type: 'operation-draft' | 'draft-reset' | 'draft-broken' }>): void {
+    const draft = managed.draft;
+    if (!draft || terminal.has(managed.record.state)) return;
+    if (event.type === 'draft-reset') { draft.operations = []; draft.broken = false; draft.providerAttempt = event.providerAttempt; draft.resets += 1; return; }
+    if (event.providerAttempt !== draft.providerAttempt) return;
+    if (event.type === 'draft-broken') { draft.broken = true; return; }
+    if (draft.broken || event.index !== draft.operations.length || draft.operations.length >= MAX_DRAFT_OPERATIONS) return;
+    draft.operations.push(structuredClone(event.operation));
+  }
+  /** Incremental view of the in-memory draft; empty once the run stops generating. */
+  getRunDraft(id: string, after = 0): RunDraftView {
+    const managed = this.requireRun(id);
+    const state = managed.record.state;
+    const draft = managed.draft;
+    const generating = !terminal.has(state) && !['APPLYING', 'RENDERING', 'QA'].includes(state);
+    if (!draft || !generating) return { attemptIndex: draft?.attemptIndex ?? 0, providerAttempt: 0, total: 0, operations: [], broken: false, resets: draft?.resets ?? 0, live: false, state };
+    draft.live = (managed.agent ?? this.agent).liveDrafts === true; // an adapter can drop to a non-streaming path mid-run (e.g. exec fallback)
+    const from = Number.isSafeInteger(after) && after > 0 ? Math.min(after, draft.operations.length) : 0;
+    return { attemptIndex: draft.attemptIndex, providerAttempt: draft.providerAttempt, total: draft.operations.length, operations: structuredClone(draft.operations.slice(from)), broken: draft.broken, resets: draft.resets, live: draft.live, state };
+  }
+
   private beginAttempt(managed: ManagedRun, kind: RunAttemptKind, trigger: Diagnostic[], promptDelta?: string): void {
     const attempts = managed.record.attempts ??= [];
     attempts.push({
@@ -399,6 +429,7 @@ export class ProjectService implements ProjectLibrary {
         await this.state(managed, 'RUNNING');
       }
       managed.activeAttemptId = attemptRequest.runId;
+      this.resetDraft(managed, this.currentAttempt(managed)?.index ?? attempt, attempt > 0);
       let response: unknown;
       for await (const event of (managed.agent ?? this.agent).execute(attemptRequest, managed.abort.signal)) {
         if (event.type === 'response') response = event.response;
@@ -407,6 +438,7 @@ export class ProjectService implements ProjectLibrary {
           const attemptRecord = this.openAttempt(managed);
           if (attemptRecord && isValidProviderTelemetry(event.telemetry)) attemptRecord.telemetry = structuredClone(event.telemetry);
         }
+        else if (event.type === 'operation-draft' || event.type === 'draft-reset' || event.type === 'draft-broken') this.applyDraftEvent(managed, event);
         else if (event.type !== 'state' && event.type !== 'result') managed.events.push({ ...structuredClone(event), runId: managed.record.id });
         if (managed.abort.signal.aborted) break;
       }
@@ -485,6 +517,7 @@ export class ProjectService implements ProjectLibrary {
     const open = attempt && attempt.finishedAt === undefined ? attempt : undefined;
     (candidate.timeline ??= []).push({ state, at, ...(attempt ? { attemptIndex: attempt.index } : {}) });
     open?.phases.push({ state, at });
+    if ((terminal.has(state) || state === 'APPLYING') && managed.draft) managed.draft = { ...managed.draft, operations: [], live: false };
     if (terminal.has(state)) {
       candidate.finishedAt = at;
       if (open) { open.outcome ??= state === 'CANCELLED' ? 'cancelled' : 'failed'; open.finishedAt = at; }
