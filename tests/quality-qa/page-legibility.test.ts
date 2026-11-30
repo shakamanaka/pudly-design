@@ -81,6 +81,28 @@ describe('page legibility structural checks', () => {
     expect(message).toMatch(/Failing text: ".*" \(cta\) #FFFFFF on #FFF7E6 is 1\.\d:1, needs 4\.5:1/);
   });
 
+  it('treats text layered over a photograph in a free frame as unmeasurable, but measures an opaque panel over it', () => {
+    const build = (layer: 'scrim' | 'none' | 'panel') => {
+      const document = pageWithText(textNode('headline', 'Explora el valle', { color: literal('#FFFFFF') }), literal('#F3EFE6'));
+      const surface = document.nodes.surface as FrameNode;
+      surface.layout = { ...surface.layout, mode: 'free' };
+      const photo = { ...createNodeBase('photo', 'Mar de nubes'), kind: 'image' as const, assetId: 'bank:niebla-03', fit: 'cover' as const };
+      const copy: FrameNode = { ...createNodeBase('copy', 'Copy'), kind: 'frame', childIds: ['headline'] };
+      const ids = ['photo'];
+      document.nodes.photo = photo as DesignDocument['nodes'][string];
+      if (layer !== 'none') {
+        const veil: FrameNode = { ...createNodeBase('veil', 'Veil'), kind: 'frame', style: layer === 'scrim' ? { fill: literal('#000000'), opacity: 0.4 } : { fill: literal('#F3EFE6') } };
+        document.nodes.veil = veil; ids.push('veil');
+      }
+      document.nodes.copy = copy; ids.push('copy');
+      surface.childIds = ids;
+      return document;
+    };
+    expect(codes(build('scrim'))).not.toContain('quality.text-contrast');
+    expect(codes(build('none'))).not.toContain('quality.text-contrast');
+    expect(codes(build('panel'))).toContain('quality.text-contrast');
+  });
+
   it('accepts white text on dark text-owned, parent, and nested opaque backgrounds', () => {
     const ownFill = pageWithText(textNode('cta', 'Shop now', { color: literal('#FFFFFF'), fill: literal('#111111') }), literal('#FFF7E6'));
     expect(codes(ownFill)).not.toContain('quality.text-contrast');

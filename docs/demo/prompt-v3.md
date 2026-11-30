@@ -1,0 +1,18 @@
+# Prompt de demo v3 · NIEBLA ALTA con la estructura de Les Rencontres d'Arles
+
+Objetivo: acercarse todo lo posible al lenguaje de rencontres-arles.com: foto a sangre con texto blanco en mayúsculas encima, franjas de color, tarjetas editoriales, una retícula de noticias de cinco columnas y un pie en columnas. Se usan contenido propio y fotos del banco CC0, nunca su marca, sus textos ni sus imágenes.
+
+```text
+Diseña la página de inicio de NIEBLA ALTA, un festival ficticio de música y paisaje en el Valle de Cocora (edición 05, 12–14 de marzo de 2027), con el lenguaje de un gran festival cultural europeo: fotografía a sangre, titulares en sans condensada muy pesada en MAYÚSCULAS, franjas de color plano y retículas editoriales densas. Nada de tarjetas redondeadas ni sombras. Paleta: verde bosque casi negro #12201B, hueso #F3EFE6, naranja quemado #E8643A, rosa niebla #F2B8C6 y blanco #FFFFFF. Tipografía: typography.poster para titulares, typography.eyebrow para etiquetas en MAYÚSCULAS, typography.title en MAYÚSCULAS para los títulos de tarjeta, y typography.lead a 15 px para los textos cortos de tarjeta (una serif pequeña, como un periódico).
+1. Cabecera sobre la foto del hero, sin fondo: a la izquierda la marca «NIEBLA ALTA» en poster pequeño (unos 32 px) y, a su lado en dos líneas de eyebrow, «FESTIVAL DE MÚSICA / Y PAISAJE»; a la derecha, en eyebrow, «PROGRAMA · BOLETAS · ES/EN».
+2. Hero a sangre de unos 900 px de alto en escritorio y 640 px en móvil, con la mejor foto de mar de nubes o montaña del banco, una capa oscura translúcida encima y, abajo a la izquierda sin caja, el titular blanco «EXPLORA EL VALLE» en poster y debajo, en MAYÚSCULAS blancas y negrita a unos 20 px, cuatro líneas: «TRES DÍAS PARA ESCUCHAR EL PAISAJE: CONCIERTOS AL AMANECER, CAMINATAS SONORAS Y NOCHES DE LUZ ENTRE LAS PALMAS DE CERA».
+3. Franja rosa niebla de ancho completo con tres columnas de aliados: «ALIADOS INSTITUCIONALES», «ALIADOS PRINCIPALES», «MEDIOS ALIADOS» en eyebrow, y debajo de cada uno tres o cuatro nombres ficticios en title pequeño, como logotipos tipográficos.
+4. Sección hueso con dos tarjetas editoriales grandes lado a lado (apiladas en móvil): foto horizontal grande, título en MAYÚSCULAS («PREMIO NUEVAS VOCES 2027», «BECA DE RESIDENCIA EN EL VALLE»), una línea eyebrow «CONVOCATORIA · HASTA EL 15 DE ENERO» y dos líneas de texto en serif pequeña.
+5. Franja fotográfica a sangre (luces de festival o concierto), con capa oscura y, sin caja, «NIEBLA ALTA 2027» en poster blanco y debajo en MAYÚSCULAS blancas «SEMANA DE APERTURA 12 → 14 MARZO / CONCIERTOS 12 MARZO → 30 ABRIL».
+6. «NOTICIAS» en poster mediano con una flecha → a la derecha, y una retícula de 5 columnas en escritorio (2 en tablet, 1 en móvil). Cada noticia lleva una foto vertical del banco, todas de la misma altura, un título en MAYÚSCULAS, una línea eyebrow y tres líneas de serif pequeña. Nunca repitas una foto.
+7. «FUERA DEL VALLE» con flecha, y tres tarjetas en fila: foto, eyebrow «FUERA DEL VALLE», título en MAYÚSCULAS y fechas en MAYÚSCULAS.
+8. Otra franja a sangre con una foto de bosque o niebla, capa oscura y «TALLERES DE CAMPO 2027» en poster blanco, con dos líneas en MAYÚSCULAS blancas debajo.
+9. «RECURSOS»: cinco columnas de texto (título en MAYÚSCULAS y cuatro líneas de serif pequeña), sin fotos.
+10. Repite la franja rosa de aliados en versión compacta y cierra con un pie hueso: la marca a la izquierda y cuatro columnas de enlaces en MAYÚSCULAS pequeñas.
+Carriles de hasta 1360 px con márgenes de 24 px en móvil y 40 px en escritorio. Fotos siempre en marcos acotados con fit cover. Todo el contenido es ficticio. No prometas compra ni navegación funcional.
+```

@@ -87,10 +87,22 @@ function textContrastFails(document: DesignDocument, text: Extract<DesignNode, {
   const backgroundChain = [text, ...ancestors];
   if (backgroundChain.some(node => node.style.opacity !== undefined && node.style.opacity !== 1)) return null;
   let background: Rgb | null = null;
-  for (const node of backgroundChain) {
-    if (node.style.fill === undefined) continue;
-    background = opaqueRgb(document, node.style.fill);
-    // Unsupported or translucent paint makes the rendered background inconclusive.
+  for (const [index, node] of backgroundChain.entries()) {
+    if (node.style.fill !== undefined) {
+      background = opaqueRgb(document, node.style.fill);
+      // Unsupported or translucent paint makes the rendered background inconclusive.
+      if (!background) return null;
+      break;
+    }
+    // In a free-layout parent, earlier siblings paint below this branch. When a photograph is among them, the text sits on
+    // the photograph, on a scrim over it, or on an opaque panel over it: only the opaque panel can be measured.
+    const parent = backgroundChain[index + 1];
+    if (parent?.layout.mode !== 'free') continue;
+    const below = parent.childIds.slice(0, Math.max(0, parent.childIds.indexOf(node.id))).map(id => document.nodes[id]).filter((sibling): sibling is DesignNode => sibling !== undefined && sibling.visible !== false);
+    if (!below.some(sibling => sibling.kind === 'image')) continue;
+    const top = below.at(-1)!;
+    if (top.kind === 'image' || top.style.fill === undefined || (top.style.opacity !== undefined && top.style.opacity !== 1)) return null;
+    background = opaqueRgb(document, top.style.fill);
     if (!background) return null;
     break;
   }
