@@ -266,5 +266,5 @@ onBeforeUnmount(() => {
 .replay-player__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .replay-player__step { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .replay-player__host { position: relative; width: 100%; overflow: hidden; border: 1px solid var(--chrome-border); border-radius: 6px; background: #fff; }
-.replay-player__artboard { position: absolute; top: 0; left: 0; transform-origin: top left; background: #fff; }
+.replay-player__artboard { container-type: inline-size; position: absolute; top: 0; left: 0; transform-origin: top left; background: #fff; }
 </style>

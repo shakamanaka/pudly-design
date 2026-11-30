@@ -111,6 +111,19 @@ describe('page legibility structural checks', () => {
     expect(codes(tokenLarge)).not.toContain('quality.text-contrast');
   });
 
+  it('uses the fluid minimum size for the large-text rule', () => {
+    const fluid = (minPx: number) => {
+      const doc = pageWithText(textNode('fluid', 'Shop the collection', { color: literal('#888888') }));
+      const node = doc.nodes.fluid as TextNode;
+      delete node.textStyle.fontSize;
+      node.textStyle.typographyTokenId = 'typography.test-fluid';
+      doc.tokens['typography.test-fluid'] = { id: 'typography.test-fluid', name: 'Fluid', category: 'typography', value: { fontFamily: 'Inter', fontSizePx: 48, weight: 400, lineHeight: 1, fluid: { minPx, maxPx: 60 } } };
+      return doc;
+    };
+    expect(codes(fluid(30))).not.toContain('quality.text-contrast');
+    expect(codes(fluid(16))).toContain('quality.text-contrast');
+  });
+
   it('uses the default white artboard when no authored ancestor background exists', () => {
     const document = pageWithText(textNode('body', 'Everyday gear for curious dogs.', { color: literal('#777777') }));
     delete document.nodes.surface!.style.fill;

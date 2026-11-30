@@ -608,7 +608,7 @@ onMounted(() => {
 .project-card.is-unavailable { border-style: dashed; }
 .project-card__preview-wrap { position: relative; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; border-bottom: 1px solid #383b46; background: #2a2c36; }
 .project-card__preview-frame { position: absolute; inset: 0; overflow: hidden; background: #f4f5f7; }
-.project-card__artboard { position: absolute; top: 0; left: 0; width: 1440px; height: 900px; overflow: hidden; display: flex; align-items: flex-start; justify-content: flex-start; padding: 0; background: #f4f5f7; color: #25272f; transform: scale(var(--preview-scale, .18)); transform-origin: top left; pointer-events: none; }
+.project-card__artboard { container-type: inline-size; position: absolute; top: 0; left: 0; width: 1440px; height: 900px; overflow: hidden; display: flex; align-items: flex-start; justify-content: flex-start; padding: 0; background: #f4f5f7; color: #25272f; transform: scale(var(--preview-scale, .18)); transform-origin: top left; pointer-events: none; }
 .project-card__preview-state { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 6px; padding: 16px; color: #b7bac6; text-align: center; font-size: 11px; }
 .project-card__preview-state > span { display: grid; width: 26px; height: 26px; place-items: center; border-radius: 50%; color: #ffcc94; background: #494033; font-weight: 700; }
 .project-card__preview-state small { max-width: 260px; color: #969aa6; font-size: 10px; line-height: 1.4; }

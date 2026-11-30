@@ -228,7 +228,7 @@ onBeforeUnmount(() => {
 .live-build__error { margin: 0; color: #ff8a8a; font-size: 13px; }
 .live-build__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; margin: 0; }
 .live-build__host { position: relative; width: 100%; overflow: hidden; border: 1px solid var(--chrome-border); border-radius: 6px; background: #fff; }
-.live-build__artboard { position: absolute; top: 0; left: 0; transform-origin: top left; background: #fff; }
+.live-build__artboard { container-type: inline-size; position: absolute; top: 0; left: 0; transform-origin: top left; background: #fff; }
 .live-build:not(.is-reduced-motion) :deep(.live-new) { animation: live-new-fade 0.9s ease-out; }
 @keyframes live-new-fade {
   from { outline: 2px solid var(--accent, #6d5efc); outline-offset: 2px; }

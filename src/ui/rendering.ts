@@ -97,6 +97,12 @@ function resolveSizing(document: DesignDocument, sizing: Sizing): { value?: numb
   };
 }
 
+/** Fluid size relative to the artboard width (container query units); reaches maxPx at 1440px. */
+export function fluidFontSizeCss(fluid: { minPx: number; maxPx: number } | undefined): string | undefined {
+  if (!fluid) return undefined;
+  return `clamp(${fluid.minPx}px, ${Math.round((fluid.maxPx / 14.4) * 1000) / 1000}cqi, ${fluid.maxPx}px)`;
+}
+
 export function nodeStyle(
   document: DesignDocument,
   resolved: ResolvedNode,
@@ -147,7 +153,7 @@ export function nodeStyle(
     borderRadius: style.radius ? `${resolveMeasure(document, style.radius, 0, 'radius')}px` : undefined,
     opacity: style.opacity,
     fontFamily: typographyValue?.fontFamily,
-    fontSize: textStyle?.fontSize ? `${resolveMeasure(document, textStyle.fontSize, 16, 'typography')}px` : typographyValue ? `${typographyValue.fontSizePx}px` : undefined,
+    fontSize: textStyle?.fontSize ? `${resolveMeasure(document, textStyle.fontSize, 16, 'typography')}px` : typographyValue ? fluidFontSizeCss(typographyValue.fluid) ?? `${typographyValue.fontSizePx}px` : undefined,
     fontWeight: textStyle?.weight ?? typographyValue?.weight,
     lineHeight: textStyle?.lineHeight ?? typographyValue?.lineHeight,
     letterSpacing: typographyValue?.letterSpacingPx === undefined ? undefined : `${typographyValue.letterSpacingPx}px`,

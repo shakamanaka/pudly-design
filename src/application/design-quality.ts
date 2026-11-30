@@ -102,7 +102,7 @@ function textContrastFails(document: DesignDocument, text: Extract<DesignNode, {
   const typography = typographyToken?.category === 'typography' ? typographyToken.value : undefined;
   const fontSize = text.textStyle.fontSize
     ? resolveMeasure(document, text.textStyle.fontSize, 'typography') ?? 16
-    : typography?.fontSizePx ?? 16;
+    : (typography?.fluid?.minPx ?? typography?.fontSizePx) ?? 16;
   const weight = text.textStyle.weight ?? typography?.weight ?? 400;
   const largeText = fontSize >= 24 || (fontSize >= 18.66 && weight >= 700);
   const ratio = contrastRatio(foreground, background);

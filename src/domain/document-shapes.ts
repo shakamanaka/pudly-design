@@ -207,7 +207,7 @@ export function validateToken(value: unknown, path: string, ds: Diagnostic[]): v
       }
       break;
     case 'typography':
-      if (!exact(v, ['fontFamily', 'fontSizePx', 'weight', 'lineHeight', 'letterSpacingPx'], `${path}.value`, ds)) valid = false;
+      if (!exact(v, ['fontFamily', 'fontSizePx', 'weight', 'lineHeight', 'letterSpacingPx', 'fluid'], `${path}.value`, ds)) valid = false;
       else {
         valid = stringField(v.fontFamily, `${path}.value.fontFamily`, ds) && valid;
         valid = finiteMin(v.fontSizePx, 'fontSizePx', Number.MIN_VALUE) && valid;
@@ -215,6 +215,22 @@ export function validateToken(value: unknown, path: string, ds: Diagnostic[]): v
         valid = finiteMin(v.lineHeight, 'lineHeight', Number.MIN_VALUE) && valid;
         if (v.letterSpacingPx !== undefined) valid = finite(v.letterSpacingPx, `${path}.value.letterSpacingPx`, ds) && valid;
         if (typeof v.weight === 'number' && v.weight > 1000) valid = false;
+        if (v.fluid !== undefined) {
+          const f = v.fluid;
+          if (!exact(f, ['minPx', 'maxPx'], `${path}.value.fluid`, ds)) valid = false;
+          else {
+            const okMin = finiteMin(f.minPx, 'fluid.minPx', Number.MIN_VALUE);
+            const okMax = finiteMin(f.maxPx, 'fluid.maxPx', Number.MIN_VALUE);
+            valid = okMin && okMax && valid;
+            if (okMin && okMax) {
+              const size = v.fontSizePx as number;
+              if ((f.minPx as number) > (f.maxPx as number) || (typeof size === 'number' && ((f.minPx as number) > size || size > (f.maxPx as number)))) {
+                addDiagnostic(ds, 'token.fluid', 'Fluid range must satisfy minPx <= fontSizePx <= maxPx.', `${path}.value.fluid`);
+                valid = false;
+              }
+            }
+          }
+        }
       }
       break;
     case 'spacing':

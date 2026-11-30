@@ -83,7 +83,7 @@ button { color: inherit; font: inherit; }
 .export-pages button { border: 1px solid transparent; border-radius: 6px 6px 0 0; padding: 7px 10px; background: transparent; cursor: pointer; font-size: 12px; }
 .export-pages button[aria-current="page"] { border-color: #dfe2e7; border-bottom-color: #fff; background: #fff; }
 .export-canvas { min-height: calc(100vh - 98px); overflow: auto; padding: 28px; background-color: #eef0f3; background-image: radial-gradient(#c8cbd1 0.7px, transparent 0.7px); background-size: 16px 16px; }
-.export-artboard { position: relative; min-height: 480px; margin: 0 auto; overflow: hidden; background: #fff; box-shadow: 0 5px 24px rgb(29 34 43 / 10%); }
+.export-artboard { container-type: inline-size; position: relative; min-height: 480px; margin: 0 auto; overflow: hidden; background: #fff; box-shadow: 0 5px 24px rgb(29 34 43 / 10%); }
 .export-node { min-width: 0; max-width: 100%; }
 .export-node--text { white-space: pre-wrap; }
 .export-node--frame, .export-node--group, .export-node--component-instance { flex-shrink: 0; }
@@ -246,6 +246,13 @@ function tokenMeasure(tokens: TokenMap, measure: ExportMeasure | undefined, cate
   return typeof fontSize === 'number' && category === 'typography' ? fontSize : fallback;
 }
 
+function fluidFontSize(fluid: unknown): string | undefined {
+  if (!fluid || typeof fluid !== 'object') return undefined;
+  const { minPx, maxPx } = fluid as { minPx?: unknown; maxPx?: unknown };
+  if (typeof minPx !== 'number' || typeof maxPx !== 'number') return undefined;
+  return 'clamp(' + minPx + 'px, ' + Math.round((maxPx / 14.4) * 1000) / 1000 + 'cqi, ' + maxPx + 'px)';
+}
+
 function tokenColor(tokens: TokenMap, value: unknown, fallback: string): string {
   if (!value || typeof value !== 'object') return fallback;
   const color = value as { kind?: string; value?: string; tokenId?: string };
@@ -350,7 +357,7 @@ export function nodeStyle(node: VueRenderNode, layout: ExportLayout, parentLayou
     borderRadius: node.style.radius ? tokenMeasure(tokens, node.style.radius as ExportMeasure, 'radius') + 'px' : undefined,
     opacity: typeof node.style.opacity === 'number' ? node.style.opacity : undefined,
     fontFamily: typeof typographyValue?.fontFamily === 'string' ? typographyValue.fontFamily : undefined,
-    fontSize: textStyle?.fontSize ? tokenMeasure(tokens, textStyle.fontSize, 'typography', 16) + 'px' : typeof typographyValue?.fontSizePx === 'number' ? typographyValue.fontSizePx + 'px' : undefined,
+    fontSize: textStyle?.fontSize ? tokenMeasure(tokens, textStyle.fontSize, 'typography', 16) + 'px' : fluidFontSize(typographyValue?.fluid) ?? (typeof typographyValue?.fontSizePx === 'number' ? typographyValue.fontSizePx + 'px' : undefined),
     fontWeight: typeof textStyle?.weight === 'number' ? textStyle.weight : typeof typographyValue?.weight === 'number' ? typographyValue.weight : undefined,
     lineHeight: typeof textStyle?.lineHeight === 'number' ? textStyle.lineHeight : typeof typographyValue?.lineHeight === 'number' ? typographyValue.lineHeight : undefined,
     letterSpacing: typeof typographyValue?.letterSpacingPx === 'number' ? typographyValue.letterSpacingPx + 'px' : undefined,

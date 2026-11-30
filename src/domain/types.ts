@@ -172,6 +172,7 @@ export type DesignToken =
         weight: number;
         lineHeight: number;
         letterSpacingPx?: number;
+        fluid?: { minPx: number; maxPx: number };
       };
     }
   | {

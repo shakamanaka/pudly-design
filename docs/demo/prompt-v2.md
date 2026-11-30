@@ -1,0 +1,15 @@
+# Prompt de demo v2 · NIEBLA ALTA con dirección de arte
+
+Referencia visual: Les Rencontres d'Arles (rencontres-arles.com). Solo se toma su lenguaje: foto a sangre, titulares condensados enormes en mayúsculas, franjas de color plano y retículas editoriales. No se copian textos, marcas ni imágenes; todas las fotos salen del banco CC0 de Pudly.
+
+```text
+Diseña la página principal de NIEBLA ALTA, un festival ficticio de música y paisaje en el Valle de Cocora, Salento (edición 05, 12–14 de marzo de 2027). Debe verse como el sitio de un festival cultural de primer nivel, con la ambición de un cartel impreso, no como una plantilla. Paleta: verde bosque casi negro #12201B, hueso #F3EFE6, naranja quemado #E8643A, gris niebla #C9D1CF y blanco #FFFFFF. Texto hueso o blanco sobre verde y sobre velos oscuros; texto verde casi negro sobre hueso y sobre naranja.
+Tipografía: typography.poster para los titulares de cartel, en MAYÚSCULAS; typography.numeral para fechas y cifras; typography.eyebrow para etiquetas cortas en MAYÚSCULAS; typography.display-serif para los encabezados narrativos; typography.lead para las entradillas; body para el resto. El contraste de escala entre titular y cuerpo debe ser enorme.
+1. Hero a sangre que ocupe la primera pantalla: la mejor foto de montaña o mar de nubes del banco, a todo el ancho (unos 640 px de alto en escritorio y 520 px en móvil). Encima, abajo a la izquierda, un velo verde oscuro translúcido con el titular «DONDE LA MONTAÑA SUENA» en poster blanco, una línea en eyebrow «12—14 MARZO 2027 · VALLE DE COCORA» y un botón naranja «VER PROGRAMA». Arriba, una barra fina con la marca NIEBLA ALTA en poster pequeño a la izquierda y PROGRAMA · LUGAR · BOLETAS en eyebrow a la derecha.
+2. Franja naranja de ancho completo con tres datos grandes en numeral: «3 DÍAS», «24 ARTISTAS», «2.400 M S.N.M.», cada uno con una etiqueta eyebrow debajo.
+3. Sección hueso «Tres días entre la niebla» en display-serif con una entradilla en lead. Debajo, la agenda como tres bloques grandes alternados: foto grande del banco a un lado (guitarra, sendero con niebla, luces de festival) y al otro la fecha enorme en numeral («12 MAR»), la hora, el título en display-serif y una descripción de dos líneas. En escritorio alterna foto izquierda/derecha; en móvil apila con la foto arriba.
+4. Una segunda franja fotográfica a sangre (bosque o niebla) con el titular «CAMINAR, ESCUCHAR, QUEDARSE» en poster blanco sobre velo.
+5. Retícula editorial «Artistas invitados» de 4 columnas en escritorio (2 en tablet, 1 en móvil) con fotos verticales del banco, el nombre ficticio en eyebrow y una línea de descripción en body.
+6. Cierre verde casi negro con la marca enorme NIEBLA ALTA en poster, tres columnas de información (Lugar, Cómo llegar, Contacto) y una línea final de créditos ficticios.
+Usa todo el ancho: carriles de hasta 1280 px con márgenes de 24 px en móvil y 64 px en escritorio. Las fotos van siempre en marcos acotados con fit cover. Las fechas, los artistas y el evento son ficticios. No prometas compra ni navegación funcional.
+```

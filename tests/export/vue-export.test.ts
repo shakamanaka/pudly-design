@@ -145,3 +145,14 @@ test('Vue export rejects an unsupported document without returning partial app f
   expect(result.diagnostics.length).toBeGreaterThan(0);
   expect(document).toEqual(original);
 });
+
+test('Vue export sizes fluid typography with a clamp against the artboard container', async () => {
+  const document = createDocument('Fluid');
+  document.nodes.hero = { ...createNodeBase('hero', 'Hero'), kind: 'text', text: 'NIEBLA', textStyle: { typographyTokenId: 'typography.poster' } };
+  document.pages.page_1!.rootNodeIds.push('hero');
+  const result = await new VueExporter().export(document);
+  expect(result.status).toBe('succeeded');
+  expect(findArtifact(result, 'src/design-rendering.ts')).toContain('clamp(');
+  expect(findArtifact(result, 'src/design-rendering.ts')).toContain('cqi');
+  expect(findArtifact(result, 'src/style.css')).toContain('container-type: inline-size');
+});

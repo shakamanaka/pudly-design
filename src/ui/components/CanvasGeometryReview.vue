@@ -212,6 +212,7 @@ onBeforeUnmount(() => { cancelled = true; });
 </template>
 
 <style scoped>
+.geometry-review-artboard { container-type: inline-size; }
 .geometry-review-host {
   position: fixed;
   left: -10000px;

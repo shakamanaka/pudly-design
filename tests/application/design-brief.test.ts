@@ -113,4 +113,17 @@ it.each(['strict', 'relaxed'] as const)('demonstrates valid %s page wire operati
     { type: 'node.create', parentId: 'NEW_CONTENT_LANE_ID', node: { kind: 'text' } },
     { type: 'node.create', parentId: 'NEW_CONTENT_LANE_ID', node: { layout: { width: { kind: 'fixed' }, height: { kind: 'fixed' } } } },
   ]);
+
+});
+
+describe('art direction', () => {
+  it('adds art direction and no concision line for a long page prompt', () => {
+    const prompt = 'Build a festival page for NIEBLA ALTA with an agenda, a lineup and a ticket section and a dramatic hero photograph';
+    const brief = buildDesignBrief(request(prompt));
+    expect(brief).toContain('ART DIRECTION');
+    for (const id of ['typography.poster', 'typography.numeral', 'typography.eyebrow', 'typography.display-serif', 'typography.lead']) expect(brief).toContain(id);
+    expect(brief).toContain('veil');
+    expect(brief).not.toContain('authored semantic nodes');
+    expect(brief).not.toMatch(/Keep the composition concise/);
+  });
 });

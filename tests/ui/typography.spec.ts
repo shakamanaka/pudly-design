@@ -18,3 +18,15 @@ test('canvas renders semantic typography token with explicit node overrides', ()
   expect(element.style.lineHeight).toBe('1.5');
   expect(element.style.textAlign).toBe('center');
 });
+
+test('fluid typography renders a container-relative clamp and an explicit size overrides it', () => {
+  const document = createDocument('Fluid');
+  document.nodes.hero = { ...createNodeBase('hero', 'Hero'), kind: 'text', text: 'NIEBLA', textStyle: { typographyTokenId: 'typography.poster' } };
+  document.nodes.sized = { ...createNodeBase('sized', 'Sized'), kind: 'text', text: 'x', textStyle: { typographyTokenId: 'typography.poster', fontSize: { kind: 'literal', value: 30, unit: 'px' } } };
+  document.pages.page_1!.rootNodeIds.push('hero', 'sized');
+  const hero = mount(CanvasNode, { props: { document, nodeId: 'hero', viewportWidth: 375, selectedNodeIds: new Set<string>() } }).get('[data-node-id="hero"]').element as HTMLElement;
+  expect(hero.style.fontSize).toBe('clamp(56px, 10.556cqi, 152px)');
+  expect(hero.style.letterSpacing).toBe('-3px');
+  const sized = mount(CanvasNode, { props: { document, nodeId: 'sized', viewportWidth: 375, selectedNodeIds: new Set<string>() } }).get('[data-node-id="sized"]').element as HTMLElement;
+  expect(sized.style.fontSize).toBe('30px');
+});
