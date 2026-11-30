@@ -360,7 +360,7 @@ export function nodeStyle(node: VueRenderNode, layout: ExportLayout, parentLayou
     fontSize: textStyle?.fontSize ? tokenMeasure(tokens, textStyle.fontSize, 'typography', 16) + 'px' : fluidFontSize(typographyValue?.fluid) ?? (typeof typographyValue?.fontSizePx === 'number' ? typographyValue.fontSizePx + 'px' : undefined),
     fontWeight: typeof textStyle?.weight === 'number' ? textStyle.weight : typeof typographyValue?.weight === 'number' ? typographyValue.weight : undefined,
     lineHeight: typeof textStyle?.lineHeight === 'number' ? textStyle.lineHeight : typeof typographyValue?.lineHeight === 'number' ? typographyValue.lineHeight : undefined,
-    letterSpacing: typeof typographyValue?.letterSpacingPx === 'number' ? typographyValue.letterSpacingPx + 'px' : undefined,
+    letterSpacing: typeof typographyValue?.letterSpacingPx === 'number' && typeof typographyValue.fontSizePx === 'number' && typographyValue.fontSizePx > 0 ? +(typographyValue.letterSpacingPx / typographyValue.fontSizePx).toFixed(4) + 'em' : undefined,
     textAlign: textStyle?.align,
     boxShadow: typeof shadowValue?.xPx === 'number' && typeof shadowValue.yPx === 'number' && typeof shadowValue.blurPx === 'number' && typeof shadowValue.spreadPx === 'number'
       ? shadowValue.xPx + 'px ' + shadowValue.yPx + 'px ' + shadowValue.blurPx + 'px ' + shadowValue.spreadPx + 'px ' + shadowColor

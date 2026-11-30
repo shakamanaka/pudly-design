@@ -26,7 +26,7 @@ test('fluid typography renders a container-relative clamp and an explicit size o
   document.pages.page_1!.rootNodeIds.push('hero', 'sized');
   const hero = mount(CanvasNode, { props: { document, nodeId: 'hero', viewportWidth: 375, selectedNodeIds: new Set<string>() } }).get('[data-node-id="hero"]').element as HTMLElement;
   expect(hero.style.fontSize).toBe('clamp(56px, 10.556cqi, 152px)');
-  expect(hero.style.letterSpacing).toBe('-3px');
+  expect(hero.style.letterSpacing).toBe('-0.0197em');
   const sized = mount(CanvasNode, { props: { document, nodeId: 'sized', viewportWidth: 375, selectedNodeIds: new Set<string>() } }).get('[data-node-id="sized"]').element as HTMLElement;
   expect(sized.style.fontSize).toBe('30px');
 });

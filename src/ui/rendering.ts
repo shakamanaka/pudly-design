@@ -156,7 +156,8 @@ export function nodeStyle(
     fontSize: textStyle?.fontSize ? `${resolveMeasure(document, textStyle.fontSize, 16, 'typography')}px` : typographyValue ? fluidFontSizeCss(typographyValue.fluid) ?? `${typographyValue.fontSizePx}px` : undefined,
     fontWeight: textStyle?.weight ?? typographyValue?.weight,
     lineHeight: textStyle?.lineHeight ?? typographyValue?.lineHeight,
-    letterSpacing: typographyValue?.letterSpacingPx === undefined ? undefined : `${typographyValue.letterSpacingPx}px`,
+    // Tracking scales with the rendered size (em of the token reference size), so a poster token at a small explicit size keeps words apart.
+    letterSpacing: typographyValue?.letterSpacingPx === undefined ? undefined : `${+(typographyValue.letterSpacingPx / typographyValue.fontSizePx).toFixed(4)}em`,
     textAlign: textStyle?.align,
     boxShadow: shadow?.category === 'shadow' ? `${shadow.value.xPx}px ${shadow.value.yPx}px ${shadow.value.blurPx}px ${shadow.value.spreadPx}px ${resolveColor(document, shadow.value.color, 'transparent')}` : undefined,
     alignSelf: layout.mode === 'free' ? 'auto' : (
