@@ -1,6 +1,7 @@
 // Shared by all providers (Codex CLI, Claude Code, MiniMax); not Codex-specific.
 import type { CodingAgentRequest, OperationType } from '../../domain/types';
 import { inferDesignIntent } from '../../application/design-brief';
+import { bankAssetId } from '../../domain/image-bank';
 import type { SchemaMode } from './protocol';
 
 /** Relaxed examples omit every null member and every default (visible true, empty constraints/responsive). */
@@ -33,6 +34,8 @@ export function operationReference(request: CodingAgentRequest, mode: SchemaMode
   };
   const tabletRule = { at: 'tablet', layout: { mode: 'horizontal', position: null, width: null, height: null, align: null, justify: null, gap: 32, padding: null }, visible: null };
   const vectorLayout = { ...exampleLayout, width: { kind: 'fixed', value: 100 }, height: { kind: 'fixed', value: 100 } };
+  const firstOffer = request.imageBank?.offered[0];
+  const imageLayout = { ...exampleLayout, width: fillWidth, height: { kind: 'fixed', value: 240 } };
   const examples: Array<Record<string, unknown> & { type: OperationType }> = [
     { type: 'node.create', id: 'NEW_UNIQUE_FRAME_ID', name: page ? 'Page flow' : 'Card', kind: 'frame', pageId, parentId: null, index: request.documentFragment.page?.rootNodeIds.length ?? 0, layout: page ? { ...exampleLayout, width: fillWidth, align: 'center' } : exampleLayout, style: exampleStyle, visible: true, constraints: noConstraints, responsive: page ? [] : [tabletRule] },
     ...(page ? [{
@@ -42,6 +45,7 @@ export function operationReference(request: CodingAgentRequest, mode: SchemaMode
     }] : []),
     { type: 'node.create', id: 'NEW_UNIQUE_TEXT_ID', name: 'Title', kind: 'text', pageId, parentId: contentParent, index: 0, layout: null, style: null, visible: true, constraints: noConstraints, responsive: [], text: 'Welcome', textStyle: { typographyTokenId: page ? 'typography.title' : 'typography.body', fontSize: null, weight: null, lineHeight: null, align: null } },
     { type: 'node.create', id: 'NEW_UNIQUE_VECTOR_ID', name: 'Accent star', kind: 'vector', pageId, parentId: contentParent, index: 1, layout: vectorLayout, style: { fill: { kind: 'token', tokenId: 'color.primary' }, textColor: null, radius: null, opacity: null, shadowTokenId: null }, visible: true, constraints: noConstraints, responsive: [], pathData: 'M 50 4 L 61 38 L 96 38 L 68 58 L 79 92 L 50 72 L 21 92 L 32 58 L 4 38 L 39 38 Z', viewBox: { x: 0, y: 0, width: 100, height: 100 } },
+    ...(firstOffer ? [{ type: 'node.create' as const, id: 'NEW_UNIQUE_IMAGE_ID', name: firstOffer.alt, kind: 'image', pageId, parentId: contentParent, index: 2, layout: imageLayout, style: null, visible: true, constraints: noConstraints, responsive: [], assetId: bankAssetId(firstOffer.id), fit: 'cover' }] : []),
     { type: 'property.set', nodeId: 'NEW_UNIQUE_TEXT_ID', change: { property: 'text', value: 'Updated title' } },
     { type: 'layout.set', nodeId: contentParent, value: page ? contentLayout : exampleLayout },
     { type: 'style.set', nodeId: 'NEW_UNIQUE_FRAME_ID', value: exampleStyle },
@@ -57,7 +61,7 @@ export function operationReference(request: CodingAgentRequest, mode: SchemaMode
     'Operation contract examples are typed JSON objects, not JSON strings. Use only negotiated types; examples are not a requested design:',
     JSON.stringify(relaxed ? relaxExample(shown) : shown),
     'For creation, choose new unique opaque node IDs; use existing IDs only for edits. Create parents before children. Each new node has empty childIds; child insertion is performed by subsequent node.create operations.',
-    `node.create is a compact typed proposal. Supply its existing opaque id, name, kind, pageId, zero-based index, and the ${maybe} parentId, layout, style, visible, constraints and responsive. pageId is always explicit even for children; the transaction rejects a parent on another page. Supported creation kinds are frame, group, text, vector and component-instance. Text additionally requires text and may set textStyle. A vector requires pathData containing only bounded SVG path commands and viewBox {x,y,width,height} with positive finite dimensions; use style.fill for its color. SVG markup, URLs and other embedded payloads are not supported. An instance additionally requires componentId and variantId, and takes propertyOverrides, nodeOverrides and slotChildren as arrays of {key,value} entries; use definitions/variants/properties supplied in context. Duplicate and dangerous dictionary keys reject.`,
+    `node.create is a compact typed proposal. Supply its existing opaque id, name, kind, pageId, zero-based index, and the ${maybe} parentId, layout, style, visible, constraints and responsive. pageId is always explicit even for children; the transaction rejects a parent on another page. Supported creation kinds are frame, group, text, vector, component-instance${firstOffer ? ' and image' : ''}. Text additionally requires text and may set textStyle. A vector requires pathData containing only bounded SVG path commands and viewBox {x,y,width,height} with positive finite dimensions; use style.fill for its color. SVG markup, URLs and other embedded payloads are not supported. ${firstOffer ? 'An image additionally requires assetId, exactly one of the offered bank:<id> ids, and fit (cover, contain or fill); size it with the same compact layout as any node, using a fixed or fill width and a fixed height, and describe it in Spanish in name. ' : ''}An instance additionally requires componentId and variantId, and takes propertyOverrides, nodeOverrides and slotChildren as arrays of {key,value} entries; use definitions/variants/properties supplied in context. Duplicate and dangerous dictionary keys reject.`,
     optionalRule,
     `Deterministic create defaults: an unset layout uses the domain DEFAULT_LAYOUT; an unset style uses {}; an unset textStyle uses {}. Compilation sets childIds=[]. Unset optional members mean the optional semantic property is omitted; they never repair an invalid value or insert content.`,
     `Layouts are closed objects with mode, width, height, align, justify, gap and padding, plus ${maybe} position. Width/height use fixed with value, or hug/fill with ${maybe} min/max. position belongs inside layout and is valid only for free placement. A measure is a bare number meaning pixels (preferred, e.g. "gap":24) or {kind:"token",tokenId:string}; {kind:"literal",value:number,unit:"px"} is also accepted. padding is one measure applied to all four sides, or {top,right,bottom,left}.`,

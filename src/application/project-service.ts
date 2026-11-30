@@ -14,6 +14,8 @@ import type {
 import { MAX_PROMPT_ARTIFACT_BYTES, type RunArtifactStore } from './run-artifacts';
 import { sealEnvelope } from './integrity';
 import { buildContext, collectSubtree } from './context';
+import { offerImages, type ImageBankSource } from './image-bank';
+import { bankAssetId } from '../domain/image-bank';
 import type { CodingAgentEvent as CodingAgentEventLike } from '../domain/types';
 import type { ProjectLibrary, ProjectSummary } from './project-library';
 
@@ -33,7 +35,7 @@ export type RunDraftView = { attemptIndex: number; providerAttempt: number; tota
 const MAX_DRAFT_OPERATIONS = 500;
 type ManagedRun = { draft?: RunDraft; agent?: CodingAgent; record: AgentRunRecord; events: RunEvent[]; abort: AbortController; renderTimer?: ReturnType<typeof setTimeout>; activeAttemptId?: string; stateSequence?: Promise<void> };
 const terminal = new Set<RunState>(['SUCCEEDED', 'FAILED', 'CANCELLED', 'ROLLED_BACK']);
-const renderedCreationKinds = new Set<string>(['frame', 'group', 'text', 'component-instance', 'vector']);
+const baseCreationKinds: readonly string[] = ['frame', 'group', 'text', 'component-instance', 'vector'];
 const timestamp = (): string => new Date().toISOString();
 const diagnostic = (code: string, message: string): Diagnostic => ({ code, message, severity: 'error' });
 
@@ -50,6 +52,7 @@ export class ProjectService implements ProjectLibrary {
   private sequence: Promise<void> = Promise.resolve();
   private readonly runs = new Map<string, ManagedRun>();
   private readonly exporters = new Map<ExportResult['target'], DesignExporter>();
+  private imageBank: ImageBankSource | null = null;
 
   private constructor(private readonly persistence: ProjectPersistence, private readonly agent: CodingAgent, private readonly runStore: AgentRunStore, private readonly providers?: ProviderConnectionService, private readonly artifacts?: RunArtifactStore) {}
 
@@ -87,8 +90,11 @@ export class ProjectService implements ProjectLibrary {
     return structuredClone(this.current);
   }
   getCapabilities(): { operationTypes: string[]; exportTargets: ExportResult['target'][]; nodeKinds: string[] } {
-    return { operationTypes: [...DEFAULT_OPERATION_CAPABILITIES], exportTargets: [...this.exporters.keys()], nodeKinds: [...renderedCreationKinds] };
+    return { operationTypes: [...DEFAULT_OPERATION_CAPABILITIES], exportTargets: [...this.exporters.keys()], nodeKinds: [...this.creationKinds()] };
   }
+  /** Node kinds the canvas can render for new nodes. `image` is advertised only while the curated bank has available entries. */
+  private creationKinds(): Set<string> { return new Set([...baseCreationKinds, ...(this.imageBank?.entries().length ? ['image'] : [])]); }
+  setImageBank(source: ImageBankSource | null): void { this.imageBank = source; }
   registerExporter(target: ExportResult['target'], exporter: DesignExporter): void { this.exporters.set(target, exporter); }
 
   async listProjects(): Promise<ProjectSummary[]> {
@@ -238,7 +244,7 @@ export class ProjectService implements ProjectLibrary {
       if (selectionSnapshot && !this.providers) throw new ApplicationError('provider.unavailable', 'Provider connections are unavailable on this server.');
       const resolved = selectionSnapshot && this.providers ? await this.providers.resolve(selectionSnapshot) : undefined;
       const id = randomUUID();
-      const context = buildContext(project.document, id, prompt.trim(), selectedNodeIds, [...DEFAULT_OPERATION_CAPABILITIES], pageId);
+      const context = buildContext(project.document, id, prompt.trim(), selectedNodeIds, [...DEFAULT_OPERATION_CAPABILITIES], pageId, this.imageBank ? offerImages(this.imageBank.entries(), prompt.trim()) : []);
       const queuedAt = timestamp();
       const record: AgentRunRecord = { id, documentId: project.document.id, baseRevision: project.document.revision, userRequest: prompt.trim(), selectedNodeIds: [...selectedNodeIds], resolvedContext: context.resolvedContext, operationCapabilities: context.operationCapabilities, state: 'QUEUED', startedAt: queuedAt, validationResults: [], qaResults: [], attempts: [], timeline: [{ state: 'QUEUED', at: queuedAt }], designSystemContext: structuredClone(context.designSystemContext), documentFragment: structuredClone(context.documentFragment) };
       if (resolved) record.providerSelection = structuredClone(resolved.metadata);
@@ -455,7 +461,16 @@ export class ProjectService implements ProjectLibrary {
       if (!parsed.ok) { managed.record.validationResults = parsed.diagnostics; this.markAttempt(managed, 'rejected', parsed.diagnostics); throw new ApplicationError('agent.operations', parsed.diagnostics.map(item => item.message).join('; ')); }
       batch = parsed.value;
       for (const [operationIndex, operation] of batch.operations.entries()) {
-        if (operation.type === 'node.create' && !renderedCreationKinds.has(operation.node.kind)) {
+        if (operation.type === 'node.create' && operation.node.kind === 'image' && this.creationKinds().has('image')) {
+          const assetId = String(operation.node.assetId);
+          if (!request.imageBank?.offered.some(offer => bankAssetId(offer.id) === assetId)) {
+            const issue: Diagnostic = { code: 'agent.image-asset', message: `Image asset ${JSON.stringify(assetId.slice(0, 80))} was not offered for this request. Use exactly one of the offered bank:<id> asset ids.`, severity: 'error', operationIndex, ...(typeof operation.node.id === 'string' ? { targetId: operation.node.id } : {}) };
+            managed.record.validationResults = [issue];
+            this.markAttempt(managed, 'rejected', [issue], batch.operations);
+            throw new ApplicationError(issue.code, issue.message);
+          }
+        }
+        if (operation.type === 'node.create' && !this.creationKinds().has(operation.node.kind)) {
           const issue: Diagnostic = { code: 'agent.node-kind', message: `Creation of ${operation.node.kind} is not supported by the current canvas. Use an advertised node kind.`, severity: 'error', operationIndex, ...(typeof operation.node.id === 'string' ? { targetId: operation.node.id } : {}) };
           managed.record.validationResults = [issue];
           this.markAttempt(managed, 'rejected', [issue], batch.operations);

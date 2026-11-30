@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { DesignDocument, NodeId } from '../../domain/types';
 import { pageNodeIds } from '../rendering';
 import CanvasNode from './CanvasNode.vue';
+import { ensureImageBank } from '../image-bank';
 
 import type { GeometryIssue, GeometryReviewResult } from '../geometry-review';
 
@@ -135,6 +136,19 @@ function inspect(width: number): GeometryIssue[] {
   return issues;
 }
 
+const IMAGE_SETTLE_MS = 2_000;
+/** Photographs size layout only after they decode; wait (bounded) so every viewport is measured with real images. */
+async function settleImages(): Promise<void> {
+  await Promise.race([ensureImageBank(), new Promise<void>((done) => setTimeout(done, IMAGE_SETTLE_MS))]);
+  await nextTick();
+  const images = [...(artboard.value?.querySelectorAll<HTMLImageElement>('img') ?? [])].filter((image) => !image.complete);
+  if (images.length === 0) return;
+  await Promise.race([
+    Promise.all(images.map((image) => new Promise<void>((done) => { image.addEventListener('load', () => done(), { once: true }); image.addEventListener('error', () => done(), { once: true }); }))),
+    new Promise<void>((done) => setTimeout(done, IMAGE_SETTLE_MS)),
+  ]);
+}
+
 onMounted(async () => {
   if (!props.document.pages[props.pageId]) {
     fail('The requested page does not exist in the reviewed document.');
@@ -153,6 +167,7 @@ onMounted(async () => {
     for (const candidate of viewports) {
       viewport.value = candidate;
       await nextTick();
+      await settleImages();
       // Reading layout forces the browser to resolve this one projection before moving on.
       results.push({ width: candidate.width, issues: inspect(candidate.width) });
     }
