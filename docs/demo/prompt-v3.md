@@ -3,7 +3,7 @@
 Objetivo: acercarse todo lo posible al lenguaje de rencontres-arles.com: foto a sangre con texto blanco en mayúsculas encima, franjas de color, tarjetas editoriales, una retícula de noticias de cinco columnas y un pie en columnas. Se usan contenido propio y fotos del banco CC0, nunca su marca, sus textos ni sus imágenes.
 
 ```text
-Diseña la página de inicio de NIEBLA ALTA, un festival ficticio de música y paisaje en el Valle de Cocora (edición 05, 12–14 de marzo de 2027), con el lenguaje de un gran festival cultural europeo: fotografía a sangre, titulares en sans condensada muy pesada en MAYÚSCULAS, franjas de color plano y retículas editoriales densas. Nada de tarjetas redondeadas ni sombras. Paleta: verde bosque casi negro #12201B, hueso #F3EFE6, naranja quemado #E8643A, rosa niebla #F2B8C6 y blanco #FFFFFF. Tipografía: typography.poster para titulares, typography.eyebrow para etiquetas en MAYÚSCULAS, typography.title en MAYÚSCULAS para los títulos de tarjeta, y typography.lead a 15 px para los textos cortos de tarjeta (una serif pequeña, como un periódico).
+Diseña la página de inicio de NIEBLA ALTA, un festival ficticio de música y paisaje en el Valle de Cocora (edición 05, 12–14 de marzo de 2027), con el lenguaje de un gran festival cultural europeo: fotografía a sangre, titulares en sans condensada muy pesada en MAYÚSCULAS, franjas de color plano y retículas editoriales densas. Nada de tarjetas redondeadas ni sombras. Paleta: verde bosque casi negro #12201B, hueso #F3EFE6, naranja quemado #E8643A, rosa niebla #F2B8C6 y blanco #FFFFFF. El naranja nunca es color de texto sobre hueso ni sobre rosa; úsalo como fondo de franja o de botón con texto verde casi negro. Tipografía: typography.poster para titulares, typography.eyebrow para etiquetas en MAYÚSCULAS, typography.title en MAYÚSCULAS para los títulos de tarjeta, y typography.lead a 15 px para los textos cortos de tarjeta (una serif pequeña, como un periódico).
 1. Cabecera sobre la foto del hero, sin fondo: a la izquierda la marca «NIEBLA ALTA» en poster pequeño (unos 32 px) y, a su lado en dos líneas de eyebrow, «FESTIVAL DE MÚSICA / Y PAISAJE»; a la derecha, en eyebrow, «PROGRAMA · BOLETAS · ES/EN».
 2. Hero a sangre de unos 900 px de alto en escritorio y 640 px en móvil, con la mejor foto de mar de nubes o montaña del banco, una capa oscura translúcida encima y, abajo a la izquierda sin caja, el titular blanco «EXPLORA EL VALLE» en poster y debajo, en MAYÚSCULAS blancas y negrita a unos 20 px, cuatro líneas: «TRES DÍAS PARA ESCUCHAR EL PAISAJE: CONCIERTOS AL AMANECER, CAMINATAS SONORAS Y NOCHES DE LUZ ENTRE LAS PALMAS DE CERA».
 3. Franja rosa niebla de ancho completo con tres columnas de aliados: «ALIADOS INSTITUCIONALES», «ALIADOS PRINCIPALES», «MEDIOS ALIADOS» en eyebrow, y debajo de cada uno tres o cuatro nombres ficticios en title pequeño, como logotipos tipográficos.
@@ -16,3 +16,16 @@ Diseña la página de inicio de NIEBLA ALTA, un festival ficticio de música y p
 10. Repite la franja rosa de aliados en versión compacta y cierra con un pie hueso: la marca a la izquierda y cuatro columnas de enlaces en MAYÚSCULAS pequeñas.
 Carriles de hasta 1360 px con márgenes de 24 px en móvil y 40 px en escritorio. Fotos siempre en marcos acotados con fit cover. Todo el contenido es ficticio. No prometas compra ni navegación funcional.
 ```
+
+## Resultados (30-nov-2026, Claude Sonnet 5.5 low, en vivo desde la interfaz)
+
+| Corrida | Resultado | Duración | Costo |
+| --- | --- | --- | --- |
+| v3 #1 | Rechazada tras una reparación. Hubo dos causas. La primera fue legítima: texto naranja sobre hueso (2,9:1). La segunda fue un falso positivo: el control medía el texto blanco sobre la foto contra el hueso de la raíz. Corregido en `a3285ce`. | 376 s | USD 0,79 |
+| v3 #2 (con la regla del naranja) | **136 operaciones guardadas al primer intento, sin hallazgos.** No hubo revisión de render porque no había navegador abierto (`render.timeout`). | 174 s | USD 0,35 |
+
+Lo que falta frente a Arles:
+- La franja «TALLERES DE CAMPO 2027» recorta el «2027» y pierde sus dos líneas de apoyo en escritorio.
+- Los textos de noticias tienen saltos de línea manuales.
+- Hay dos fotos fuera de tema: el edificio de vidrio y la batería violeta.
+- Los aliados son nombres tipográficos, no logotipos.
