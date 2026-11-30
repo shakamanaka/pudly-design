@@ -29,3 +29,15 @@ Lo que falta frente a Arles:
 - Los textos de noticias tienen saltos de línea manuales.
 - Hay dos fotos fuera de tema: el edificio de vidrio y la batería violeta.
 - Los aliados son nombres tipográficos, no logotipos.
+
+## Cadena para la demo
+
+**Conexión:** Claude Code · Sonnet 5.5 · Low (Cuenta 2 o la principal). **Proyecto de respaldo:** «NIEBLA ALTA · Arles v3», revisión 3.
+
+1. **Generar:** el prompt de arriba, en un proyecto nuevo. Tarda unos 3 minutos y cuesta unos USD 0,35.
+2. **Editar con IA sobre una selección:** selecciona el bloque **«Titular hero»** y pide:
+   ```text
+   Debajo de las cuatro líneas en mayúsculas del bloque seleccionado, añade un botón naranja #E8643A con el texto «VER PROGRAMA» en eyebrow verde casi negro #12201B, alineado a la izquierda, con 14 px de padding vertical y 24 px horizontal. No cambies el titular ni la foto.
+   ```
+   Respaldo comprobado si alguna franja fotográfica recorta su titular: selecciona la franja y pide que borre y recree su bloque de texto anclado abajo (`constraints bottom 0, left 0`, `position {x:0, y:0}`). Así se arregló «TALLERES» en la revisión 3: 4 operaciones, 7 s, USD 0,10.
+3. **Editar desde el inspector:** selecciona el titular «EXPLORA EL VALLE» y, en **Content**, escribe «ESCUCHA EL VALLE». Sal con Tab, muestra el historial (antes y después, **Restore**) y luego **Undo**.
