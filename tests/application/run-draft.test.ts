@@ -73,7 +73,9 @@ describe('in-memory run draft', () => {
     expect(service.getRunDraft(runId).providerAttempt).toBe(0);
     release(agent);
     await until(() => ['RENDERING', 'FAILED'].includes(service.getRun(runId).run.state));
-    expect(service.getRunDraft(runId)).toMatchObject({ total: 0, live: false });
+    // Through APPLYING/RENDERING/QA the draft and `live` stay available so the client can hand over without a gap.
+    if (service.getRun(runId).run.state === 'RENDERING') expect(service.getRunDraft(runId)).toMatchObject({ live: true, state: 'RENDERING' });
+    expect(service.getRunDraft(runId).total).toBeGreaterThan(0);
   });
 
   it('is not live for adapters that do not advertise drafts, and unknown runs are missing', async () => {

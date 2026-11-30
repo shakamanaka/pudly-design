@@ -39,6 +39,10 @@ const operationCount = async (page: Page) => {
 
 test('a streaming provider shows layers appearing in the live overlay before the run commits', async ({ page }) => {
   await openFixtureProject(page, 'Live build stream');
+  await page.evaluate(() => {
+    (window as unknown as { __unavailableSeen: boolean }).__unavailableSeen = false;
+    new MutationObserver(() => { if (document.querySelector('[data-testid="live-unavailable"]')) (window as unknown as { __unavailableSeen: boolean }).__unavailableSeen = true; }).observe(document.body, { childList: true, subtree: true });
+  });
   await generate(page, '__fixture_stream__ Build a simple puppy shop page');
 
   const overlay = page.getByTestId('live-overlay');
@@ -60,6 +64,8 @@ test('a streaming provider shows layers appearing in the live overlay before the
   await expect(texts).toHaveCount(8);
   await expect(texts.filter({ hasText: 'A happier walk starts here' })).toHaveCount(1);
   await expect(page.getByTestId('live-toggle')).toHaveCount(0);
+  // The unavailable note never flickers in around the commit handoff of a live-capable provider.
+  expect(await page.evaluate(() => (window as unknown as { __unavailableSeen: boolean }).__unavailableSeen)).toBe(false);
 });
 
 test('hiding the live view shows the normal canvas without affecting the run, and the choice is remembered', async ({ page }) => {
@@ -91,4 +97,24 @@ test('a provider without streaming states that live view is unavailable', async 
   await expect(page.locator('.page-artboard')).toBeVisible();
   await expect(page.getByText('Design saved at revision 1')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('live-unavailable')).toHaveCount(0);
+});
+
+test('a draft reset keeps the previous draft visible, dimmed and labelled, then swaps to the new draft', async ({ page }) => {
+  await openFixtureProject(page, 'Live build reset');
+  await generate(page, '__fixture_stream__ reset Build a simple puppy shop page');
+
+  const overlay = page.getByTestId('live-overlay');
+  await expect(overlay).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId('live-stale-label')).toHaveText('Provider retry · previous draft', { timeout: 10_000 });
+  // The previous draft stays on screen (not an empty artboard) while the retry has produced nothing yet.
+  await expect(overlay).toBeVisible();
+  await expect(page.getByText('No design elements on this page')).toHaveCount(0);
+  expect(await operationCount(page)).toBeGreaterThan(0);
+  const dimmed = await overlay.locator('.live-build__host').evaluate((el) => Number(getComputedStyle(el).opacity));
+  expect(dimmed).toBeLessThan(1);
+
+  // The new draft's first operation replaces it.
+  await expect(page.getByTestId('live-stale-label')).toHaveCount(0, { timeout: 10_000 });
+  await expect(overlay.locator('.live-build__host')).toHaveCSS('opacity', '1');
+  await expect(page.getByText('Design saved at revision 1')).toBeVisible({ timeout: 20_000 });
 });

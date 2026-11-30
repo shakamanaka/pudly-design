@@ -60,21 +60,21 @@ function resultText(content: unknown): string {
  * Reads telemetry from a Claude Code stream-json transcript without ever throwing: unparseable lines are skipped
  * and only values the CLI itself reported are kept.
  */
-export function parseClaudeTelemetry(stdout: string, wallClockMs?: number): ProviderTelemetry | undefined {
-  // Retries are structural: every StructuredOutput tool_use is one attempt, so the wording of the CLI's
-  // acknowledgement never matters. The first attempt is not a retry.
+export type ClaudeTelemetryReader = { feedLine(line: string): void; finish(wallClockMs?: number): ProviderTelemetry | undefined };
+
+/** Incremental form of parseClaudeTelemetry: feed every stdout line as it arrives, then call finish(). */
+export function createClaudeTelemetryReader(): ClaudeTelemetryReader {
   const attemptIds: string[] = [];
   const results = new Map<string, { text: string; isError: boolean }>();
-  // Partial messages (--include-partial-messages) stream each tool input as input_json_delta, keyed by block index within a message.
   const captures = new Map<string, PayloadCapture>();
   let blocks = new Map<number, PayloadCapture>();
   let result: Record<string, unknown> | undefined;
-  for (const line of stdout.split(/\r?\n/)) {
-    if (!line.trim()) continue;
+  function feedLine(line: string): void {
+    if (!line.trim()) return;
     let parsed: unknown;
-    try { parsed = JSON.parse(line); } catch { continue; }
+    try { parsed = JSON.parse(line); } catch { return; }
     const event = asRecord(parsed);
-    if (!event) continue;
+    if (!event) return;
     if (event.type === 'stream_event') {
       const inner = asRecord(event.event);
       if (inner?.type === 'message_start') blocks = new Map();
@@ -99,6 +99,7 @@ export function parseClaudeTelemetry(stdout: string, wallClockMs?: number): Prov
       }
     } else if (event.type === 'result') result = event;
   }
+  function finish(wallClockMs?: number): ProviderTelemetry | undefined {
   const attempts = attemptIds.length;
   const exhausted = result?.subtype === 'error_max_structured_output_retries';
   const retryCount = Math.min(exhausted ? attempts : Math.max(attempts - 1, 0), MAX_FORMAT_RETRY_COUNT);
@@ -130,4 +131,12 @@ export function parseClaudeTelemetry(stdout: string, wallClockMs?: number): Prov
     ...(providerSessionId !== undefined ? { providerSessionId } : {}),
     ...(retryCount > 0 ? { formatRetries: { count: retryCount, messages, ...(payloads.length > 0 ? { payloads } : {}) } } : {}),
   });
+  }
+  return { feedLine, finish };
+}
+
+export function parseClaudeTelemetry(stdout: string, wallClockMs?: number): ProviderTelemetry | undefined {
+  const reader = createClaudeTelemetryReader();
+  for (const line of stdout.split(/\r?\n/)) reader.feedLine(line);
+  return reader.finish(wallClockMs);
 }

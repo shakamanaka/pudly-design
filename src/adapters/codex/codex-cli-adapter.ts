@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import type { AgentStatus, CodingAgent, CodingAgentEvent, CodingAgentRequest, Di
 import { compactTelemetry, pickUsage, reportedSessionId } from "../providers/shared";
 import { AgentProtocolError, buildResponseSchema, parseAgentResponse } from "./protocol";
 import { AppServerError, createAppServerTransport, appServerIsolationArgs, verifyIsolation, type AppServerSpawn, type AppServerUsage } from "./app-server-transport";
-import { createIsolatedCodexHome, defaultCodexHome } from "./isolated-home";
+import { createIsolatedCodexHome, defaultCodexHome, ISOLATED_HOME_PREFIX, sweepStaleIsolatedHomes } from "./isolated-home";
 import { createDraftTracker } from "../providers/draft-tracker";
 import { operationReference } from './operation-reference';
 import { buildDesignBrief, designGenerationTimeout } from '../../application/design-brief';
@@ -31,12 +31,40 @@ export type CodexCliAdapterOptions = {
   /** Test seams for the app-server path. */
   appServerSpawn?: AppServerSpawn;
   verifyAppServerIsolation?: (codexHome: string) => Promise<boolean>;
+  /** Extra `--disable` features for the app-server; when omitted they are probed from `codex features list`. */
+  extraDisabledFeatures?: string[];
 };
 
+/** Features that can expose tools beyond design generation; each is disabled only when the installed CLI knows it. */
+const OPTIONAL_DISABLES = ["image_generation", "hooks", "tool_suggest", "browser_use", "computer_use"];
+const featureProbes = new Map<string, Promise<string[]>>();
+function probeDisableFeatures(executable: string): Promise<string[]> {
+  let probe = featureProbes.get(executable);
+  if (!probe) {
+    probe = new Promise<string[]>((resolve) => {
+      try {
+        execFile(executable, ["features", "list"], { timeout: 8000, env: codexEnvironment() }, (error, stdout) => {
+          if (error) { resolve([]); return; }
+          const names = new Set(String(stdout).split(/\r?\n/).map((line) => line.trim().split(/\s+/)[0]));
+          resolve(OPTIONAL_DISABLES.filter((name) => names.has(name)));
+        });
+      } catch { resolve([]); }
+    });
+    featureProbes.set(executable, probe);
+  }
+  return probe;
+}
+const sweptRoots = new Set<string>();
+
+/** Role framing: the read-only sandbox is expected, and the JSON object in the final message is the whole deliverable. */
+export const CODEX_DEVELOPER_INSTRUCTIONS = "You are Pudly's design-operations generator, not a coding agent. You are not asked to write files or run commands, and you have no tools. The read-only sandbox is expected and is not a limitation: your entire deliverable is the single JSON object in your final message, shaped by the output schema. Always produce that object with real design operations; never answer that you cannot create the design.";
+const PROMPT_ROLE_LINE = "Your whole deliverable is the JSON object in your final message (the read-only sandbox is expected; do not try to write files or run commands, and never refuse): put the design operations in it.";
+
 /** Isolation verification is slow (it starts the server and watches MCP startup), so it is cached per process. */
+/** Only definitive verdicts are cached: a positive verification, or an isolation violation. Transient failures are retried. */
 const isolationVerdicts = new Map<string, Promise<boolean>>();
 /** Exposed for tests. */
-export function resetAppServerIsolationCache(): void { isolationVerdicts.clear(); }
+export function resetAppServerIsolationCache(): void { isolationVerdicts.clear(); featureProbes.clear(); sweptRoots.clear(); }
 
 function liveEnabledByEnvironment(): boolean {
   return !/^(0|false|off|no)$/i.test((process.env.PUDLY_CODEX_LIVE ?? "").trim());
@@ -100,10 +128,10 @@ const SAFE_PROTOCOL_ERRORS: Readonly<Record<string, string>> = {
 
 export class CodexCliAdapter implements CodingAgent {
   private readonly runs = new Map<string, ActiveRun>();
-  private readonly options: Required<Omit<CodexCliAdapterOptions, "live" | "sourceCodexHome" | "appServerSpawn" | "verifyAppServerIsolation">>;
+  private readonly options: Required<Omit<CodexCliAdapterOptions, "live" | "sourceCodexHome" | "appServerSpawn" | "verifyAppServerIsolation" | "extraDisabledFeatures">>;
   private readonly explicitTimeoutMs: number | undefined;
   private readonly liveRequested: boolean;
-  private readonly extra: Pick<CodexCliAdapterOptions, "sourceCodexHome" | "appServerSpawn" | "verifyAppServerIsolation">;
+  private readonly extra: Pick<CodexCliAdapterOptions, "sourceCodexHome" | "appServerSpawn" | "verifyAppServerIsolation" | "extraDisabledFeatures">;
   private verdict: false | undefined;
 
   /** True while the app-server path is enabled and has not been found non-isolated; exec runs have no drafts. */
@@ -114,7 +142,7 @@ export class CodexCliAdapter implements CodingAgent {
   constructor(options: CodexCliAdapterOptions = {}) {
     this.explicitTimeoutMs = options.timeoutMs;
     this.liveRequested = options.live ?? liveEnabledByEnvironment();
-    this.extra = { ...(options.sourceCodexHome !== undefined ? { sourceCodexHome: options.sourceCodexHome } : {}), ...(options.appServerSpawn ? { appServerSpawn: options.appServerSpawn } : {}), ...(options.verifyAppServerIsolation ? { verifyAppServerIsolation: options.verifyAppServerIsolation } : {}) };
+    this.extra = { ...(options.sourceCodexHome !== undefined ? { sourceCodexHome: options.sourceCodexHome } : {}), ...(options.appServerSpawn ? { appServerSpawn: options.appServerSpawn } : {}), ...(options.verifyAppServerIsolation ? { verifyAppServerIsolation: options.verifyAppServerIsolation } : {}), ...(options.extraDisabledFeatures ? { extraDisabledFeatures: options.extraDisabledFeatures } : {}) };
     this.options = {
       executable: options.executable ?? "codex",
       model: options.model ?? "gpt-6.1-sol",
@@ -360,25 +388,45 @@ export class CodexCliAdapter implements CodingAgent {
     }
   }
 
-  private appServerEnabled(): Promise<boolean> {
+  private async isolationArgs(): Promise<string[]> {
+    const extra = this.extra.extraDisabledFeatures ?? await probeDisableFeatures(this.options.executable);
+    return appServerIsolationArgs(extra);
+  }
+
+  /** Resolves ok, an isolation violation (cached, disables live drafts), a transient failure (retried next run) or an abort. */
+  private async appServerEnabled(abort: AbortSignal): Promise<{ ok: true } | { ok: false; reason: "isolation" | "transient" | "aborted" }> {
     const source = this.extra.sourceCodexHome ?? defaultCodexHome();
     const key = `${this.options.executable}\0${source}`;
     let verdict = isolationVerdicts.get(key);
     if (!verdict) {
-      verdict = this.verifyIsolationNow(source).catch(() => false);
-      isolationVerdicts.set(key, verdict);
+      const created = this.verifyIsolationNow(source);
+      verdict = created;
+      isolationVerdicts.set(key, created);
+      created.catch(() => { if (isolationVerdicts.get(key) === created) isolationVerdicts.delete(key); });
     }
-    return verdict.then((ok) => { if (!ok) this.verdict = false; return ok; });
+    const aborted = new Promise<"aborted">((resolve) => {
+      if (abort.aborted) resolve("aborted");
+      else abort.addEventListener("abort", () => resolve("aborted"), { once: true });
+    });
+    try {
+      const outcome = await Promise.race([verdict, aborted]);
+      if (outcome === "aborted") return { ok: false, reason: "aborted" };
+      if (!outcome) { this.verdict = false; return { ok: false, reason: "isolation" }; }
+      return { ok: true };
+    } catch {
+      return { ok: false, reason: "transient" };
+    }
   }
 
   private async verifyIsolationNow(source: string): Promise<boolean> {
-    const dir = await mkdtemp(join(this.options.tempRoot, "pudly-codex-verify-"));
+    const args = await this.isolationArgs();
+    const dir = await mkdtemp(join(this.options.tempRoot, `${ISOLATED_HOME_PREFIX}verify-`));
     try {
       const home = await createIsolatedCodexHome(join(dir, "codex-home"), source);
       try {
         if (this.extra.verifyAppServerIsolation) return await this.extra.verifyAppServerIsolation(home.dir);
         const report = await verifyIsolation({
-          executable: this.options.executable, codexHome: home.dir, args: appServerIsolationArgs(), cwd: dir, model: this.options.model,
+          executable: this.options.executable, codexHome: home.dir, args, cwd: dir, model: this.options.model,
           ...(this.extra.appServerSpawn ? { spawn: this.extra.appServerSpawn } : {}),
         });
         return report.isolated;
@@ -390,38 +438,58 @@ export class CodexCliAdapter implements CodingAgent {
 
   /**
    * Runs the request through `codex app-server` with an isolated CODEX_HOME, streaming drafts. Returns "fallback"
-   * (having emitted only state events) when the transport cannot be used, so the caller runs `exec` instead.
+   * (having emitted only state events and, where useful, a warning) when the transport cannot be used, so the caller
+   * runs `exec` instead.
    */
   private async *executeLive(request: CodingAgentRequest, signal: AbortSignal, run: ActiveRun, prompt: string, capabilities: OperationType[]): AsyncGenerator<CodingAgentEvent, "done" | "fallback"> {
     const state = (value: RunState): CodingAgentEvent => { run.state = value; return { type: "state", runId: request.runId, state: value, at: new Date().toISOString() }; };
+    const warning = (code: string, message: string): CodingAgentEvent => ({ type: "diagnostic", runId: request.runId, diagnostic: { code, message, severity: "warning" } });
     yield state("QUEUED");
     if (signal.aborted) { yield state("CANCELLED"); return "done"; }
     yield state("PLANNING");
-    if (!(await this.appServerEnabled())) return "fallback";
-    if (signal.aborted || run.cancelRequested) { yield state("CANCELLED"); return "done"; }
-    const tempDirectory = await mkdtemp(join(this.options.tempRoot, "codex-design-run-"));
+    // cancel() and the run signal both abort this controller, so verification and the turn are cancellable.
     const abort = new AbortController();
     run.liveAbort = abort;
     const onAbort = () => abort.abort();
     signal.addEventListener("abort", onAbort, { once: true });
+    if (run.cancelRequested) abort.abort();
+    const tempRoot = this.options.tempRoot;
+    const sourceHome = this.extra.sourceCodexHome ?? defaultCodexHome();
+    if (!sweptRoots.has(tempRoot)) { sweptRoots.add(tempRoot); await sweepStaleIsolatedHomes(tempRoot, sourceHome); }
+    const enabled = await this.appServerEnabled(abort.signal);
+    if (!enabled.ok) {
+      signal.removeEventListener("abort", onAbort);
+      delete run.liveAbort;
+      if (enabled.reason === "aborted" || signal.aborted || run.cancelRequested) { yield state("CANCELLED"); return "done"; }
+      yield warning("codex.live_unavailable", enabled.reason === "isolation"
+        ? "Live view is off: Codex app-server isolation could not be verified, so this run uses exec."
+        : "Live view stopped: Codex app-server could not be verified (will retry next run); this run uses exec.");
+      return "fallback";
+    }
+    const tempDirectory = await mkdtemp(join(tempRoot, ISOLATED_HOME_PREFIX));
     let home: Awaited<ReturnType<typeof createIsolatedCodexHome>> | undefined;
+    let syncOutcome: string | undefined;
+    const finishHome = async () => { const current = home; home = undefined; if (current) syncOutcome = await current.dispose(); };
     let drafting = false;
     let threadId: string | undefined;
     let usage: AppServerUsage | undefined;
     let finalText: string | undefined;
     const spawnedAt = Date.now();
     const tracker = createDraftTracker(request.runId, capabilities);
+    const syncWarning = () => syncOutcome === "conflict"
+      ? [warning("codex.auth_conflict", "The Codex login changed while this run was active; the existing login was kept.")]
+      : [];
     try {
       home = await createIsolatedCodexHome(join(tempDirectory, "codex-home"), this.extra.sourceCodexHome);
       const transport = createAppServerTransport({
-        executable: this.options.executable, codexHome: home.dir, args: appServerIsolationArgs(), maxOutputBytes: this.options.maxOutputBytes,
+        executable: this.options.executable, codexHome: home.dir, args: await this.isolationArgs(), maxOutputBytes: this.options.maxOutputBytes,
         killGraceMs: this.options.killGraceMs, clientVersion: "1",
         ...(this.extra.appServerSpawn ? { spawn: this.extra.appServerSpawn } : {}),
       });
       for await (const event of transport.runTurn({
         prompt, schema: buildResponseSchema(capabilities, { mode: "strict" }), model: this.options.model,
         effort: this.options.effort === "default" ? undefined : this.options.effort, cwd: tempDirectory, signal: abort.signal,
-        timeoutMs: designGenerationTimeout(request, this.explicitTimeoutMs),
+        timeoutMs: designGenerationTimeout(request, this.explicitTimeoutMs), developerInstructions: CODEX_DEVELOPER_INSTRUCTIONS,
       })) {
         if (event.type === "session") {
           threadId = event.threadId;
@@ -435,12 +503,18 @@ export class CodexCliAdapter implements CodingAgent {
       }
     } catch (error) {
       const coded = error instanceof AppServerError ? error.code : undefined;
+      await finishHome();
       if (run.cancelRequested || signal.aborted || coded === "cancelled") {
+        yield* syncWarning();
         yield state("CANCELLED");
         return "done";
       }
-      // A transport that never produced output (could not start, handshake failed) falls back to exec.
-      if (!drafting && finalText === undefined && coded !== "timeout" && coded !== "output.too_large" && coded !== "turn.failed") return "fallback";
+      // A transport that never produced output (could not start, handshake or turn/start rejected) falls back to exec.
+      if (!drafting && finalText === undefined && coded !== "timeout" && coded !== "output.too_large" && coded !== "turn.failed") {
+        yield* syncWarning();
+        yield warning("codex.live_unavailable", `Live view stopped: Codex app-server could not run this request${coded ? ` (${coded})` : ""}; continuing with exec, which shows no live draft.`);
+        return "fallback";
+      }
       const mapped = coded === "timeout"
         ? new CodexAdapterError("Generation took longer than the configured time limit. Try generating a smaller section; your saved design is preserved.", "agent.timeout")
         : coded === "output.too_large"
@@ -451,6 +525,7 @@ export class CodexCliAdapter implements CodingAgent {
       const diagnostic: Diagnostic = { code: mapped.code, message: mapped.message, severity: "error" };
       run.diagnostic = diagnostic;
       run.finishedAt = new Date().toISOString();
+      yield* syncWarning();
       yield { type: "diagnostic", runId: request.runId, diagnostic };
       yield state("FAILED");
       throw mapped;
@@ -458,9 +533,10 @@ export class CodexCliAdapter implements CodingAgent {
       signal.removeEventListener("abort", onAbort);
       delete run.liveAbort;
       // Always return a possibly rotated OAuth token to the real auth.json, then delete the isolated home.
-      await home?.dispose();
+      await finishHome();
       await rm(tempDirectory, { recursive: true, force: true }).catch(() => undefined);
     }
+    yield* syncWarning();
     const reported = toProviderUsage(usage);
     const telemetry = compactTelemetry({
       ...(reported ? { usage: reported } : {}),
@@ -573,6 +649,7 @@ export class CodexCliAdapter implements CodingAgent {
 
   private buildPrompt(request: CodingAgentRequest): string {
     return [
+      PROMPT_ROLE_LINE,
       "You produce semantic design operations for Pudly.",
       "Return the JSON object required by the supplied output schema. Put complete typed operation objects in the operations array, and include a summary string. Do not write files or run commands.",
       buildDesignBrief(request),

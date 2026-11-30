@@ -13,6 +13,7 @@ const STREAM_PROMPT = '__fixture_stream__';
 const SLOW_PROMPT = '__fixture_slow__';
 const STREAM_DELAY_MS = 700;
 const STREAM_OPERATION_DELAY_MS = 200;
+const RESET_PAUSE_MS = 3000;
 const sleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
   const timer = setTimeout(resolve, ms);
   signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
@@ -38,9 +39,21 @@ class BrowserFixtureAgent implements CodingAgent {
       this.liveDrafts = true;
       const operations = fixtureStreamOperations(pageId);
       yield { type: 'state', runId: request.runId, state: 'RUNNING', at: new Date().toISOString() };
+      let providerAttempt = 0;
+      if (request.prompt.includes('reset')) {
+        // Force a provider-retry reset: a first partial draft, then a pause with no operations before the new draft starts.
+        for (const [index, operation] of operations.slice(0, 4).entries()) {
+          await sleep(STREAM_OPERATION_DELAY_MS, signal);
+          yield { type: 'operation-draft', runId: request.runId, providerAttempt: 0, index, operation };
+        }
+        await sleep(STREAM_DELAY_MS, signal);
+        providerAttempt = 1;
+        yield { type: 'draft-reset', runId: request.runId, providerAttempt, reason: 'provider-retry' };
+        await sleep(RESET_PAUSE_MS, signal);
+      }
       for (const [index, operation] of operations.entries()) {
         await sleep(STREAM_OPERATION_DELAY_MS, signal);
-        yield { type: 'operation-draft', runId: request.runId, providerAttempt: 0, index, operation };
+        yield { type: 'operation-draft', runId: request.runId, providerAttempt, index, operation };
       }
       await sleep(STREAM_DELAY_MS, signal);
       yield { type: 'response', response: { operations, summary: 'Fixture provider streamed a small page.' } };

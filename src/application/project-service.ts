@@ -358,7 +358,9 @@ export class ProjectService implements ProjectLibrary {
     const managed = this.requireRun(id);
     const state = managed.record.state;
     const draft = managed.draft;
-    const generating = !terminal.has(state) && !['APPLYING', 'RENDERING', 'QA'].includes(state);
+    // The draft stays available (and `live` stays true for live adapters) through APPLYING, RENDERING and QA so the
+    // client can hand over to the committed canvas without a gap; it is cleared only at terminal states.
+    const generating = !terminal.has(state);
     if (!draft || !generating) return { attemptIndex: draft?.attemptIndex ?? 0, providerAttempt: 0, total: 0, operations: [], broken: false, resets: draft?.resets ?? 0, live: false, state };
     draft.live = (managed.agent ?? this.agent).liveDrafts === true; // an adapter can drop to a non-streaming path mid-run (e.g. exec fallback)
     const from = Number.isSafeInteger(after) && after > 0 ? Math.min(after, draft.operations.length) : 0;
@@ -517,7 +519,7 @@ export class ProjectService implements ProjectLibrary {
     const open = attempt && attempt.finishedAt === undefined ? attempt : undefined;
     (candidate.timeline ??= []).push({ state, at, ...(attempt ? { attemptIndex: attempt.index } : {}) });
     open?.phases.push({ state, at });
-    if ((terminal.has(state) || state === 'APPLYING') && managed.draft) managed.draft = { ...managed.draft, operations: [], live: false };
+    if (terminal.has(state) && managed.draft) managed.draft = { ...managed.draft, operations: [], live: false };
     if (terminal.has(state)) {
       candidate.finishedAt = at;
       if (open) { open.outcome ??= state === 'CANCELLED' ? 'cancelled' : 'failed'; open.finishedAt = at; }

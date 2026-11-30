@@ -1,6 +1,7 @@
 import { spawn as nodeSpawn } from "node:child_process";
-import { copyFile, mkdir } from "node:fs/promises";
+import { chmod, copyFile, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
+import { StringDecoder } from "node:string_decoder";
 import { join } from "node:path";
 
 /**
@@ -84,6 +85,8 @@ export type RunTurnOptions = {
   cwd: string;
   signal?: AbortSignal | undefined;
   timeoutMs: number;
+  /** Sent as thread/start developerInstructions (role framing). */
+  developerInstructions?: string | undefined;
 };
 
 const DEFAULT_MAX_OUTPUT_BYTES = 1_048_576;
@@ -103,8 +106,9 @@ const ENV_ALLOWLIST = [
  * User-configured `[mcp_servers.*]` still start from ~/.codex/config.toml unless an isolated
  * CODEX_HOME is used (prepareIsolatedCodexHome); verifyIsolation() reports what actually started.
  */
-export function appServerIsolationArgs(): string[] {
+export function appServerIsolationArgs(extraDisabled: readonly string[] = []): string[] {
   return [
+    ...extraDisabled.flatMap((feature) => ["--disable", feature]),
     "--disable", "apps", "--disable", "plugins",
     "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "multi_agent", "--disable", "web_search",
     "-c", 'shell_environment_policy.inherit="none"',
@@ -115,6 +119,7 @@ export function appServerIsolationArgs(): string[] {
 export async function prepareIsolatedCodexHome(dir: string, sourceHome = process.env.CODEX_HOME ?? join(homedir(), ".codex")): Promise<string> {
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await copyFile(join(sourceHome, "auth.json"), join(dir, "auth.json"));
+  await chmod(join(dir, "auth.json"), 0o600);
   return dir;
 }
 
@@ -150,6 +155,8 @@ type Session = {
   terminate(): void;
   readonly child: AppServerChild;
   readonly startupMcp: Map<string, string>;
+  /** Resolves when the child process has exited (or failed to start). */
+  readonly exited: Promise<void>;
   denied: number;
   stderr: string;
   closed: boolean;
@@ -165,6 +172,9 @@ function openSession(options: AppServerTransportOptions, cwd: string | undefined
   let nextId = 0;
   let buffer = "";
   let killTimer: ReturnType<typeof setTimeout> | undefined;
+  let markExited!: () => void;
+  const exited = new Promise<void>((resolve) => { markExited = resolve; });
+  const decoder = new StringDecoder("utf8");
 
   let child: AppServerChild;
   try {
@@ -176,7 +186,7 @@ function openSession(options: AppServerTransportOptions, cwd: string | undefined
   }
 
   const session: Session = {
-    child, startupMcp: new Map(), denied: 0, stderr: "", closed: false, onNotification: undefined,
+    child, exited, startupMcp: new Map(), denied: 0, stderr: "", closed: false, onNotification: undefined,
     send(method, params) {
       return new Promise((resolve, reject) => {
         const id = ++nextId;
@@ -237,7 +247,7 @@ function openSession(options: AppServerTransportOptions, cwd: string | undefined
   }
 
   child.stdout.on("data", (chunk) => {
-    buffer += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    buffer += typeof chunk === "string" ? chunk : decoder.write(chunk);
     let index: number;
     while ((index = buffer.indexOf("\n")) >= 0) {
       const line = buffer.slice(0, index);
@@ -255,10 +265,12 @@ function openSession(options: AppServerTransportOptions, cwd: string | undefined
   });
   child.once("error", (error) => {
     session.closed = true;
+    markExited();
     session.fail(new AppServerError(`Could not run codex app-server: ${error.message}`, "spawn"));
   });
   child.once("close", (code) => {
     session.closed = true;
+    markExited();
     if (killTimer !== undefined) clearTimeout(killTimer);
     session.fail(new AppServerError(`codex app-server exited unexpectedly (code ${code ?? "signal"}).${session.stderr ? ` ${session.stderr.slice(0, 300)}` : ""}`, "exit"));
   });
@@ -380,6 +392,7 @@ export function createAppServerTransport(options: AppServerTransportOptions = {}
       await initialize(session, version);
       const thread = await session.send("thread/start", {
         model: run.model, sandbox: "read-only", approvalPolicy: "never", ephemeral: true, cwd: run.cwd,
+        ...(run.developerInstructions !== undefined ? { developerInstructions: run.developerInstructions } : {}),
       });
       const id = isObject(thread) && isObject(thread.thread) ? thread.thread.id : undefined;
       if (typeof id !== "string") throw new AppServerError("codex app-server returned no thread id.", "protocol");
@@ -411,6 +424,10 @@ export function createAppServerTransport(options: AppServerTransportOptions = {}
       run.signal?.removeEventListener("abort", onAbort);
       if (!finished) end();
       if (interruptTimer === undefined) session.terminate();
+      // Wait (bounded) for the child to exit so callers can safely read files it may still be writing.
+      let waitTimer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([session.exited, new Promise<void>((resolve) => { waitTimer = setTimeout(resolve, (options.killGraceMs ?? DEFAULT_KILL_GRACE_MS) + interruptGrace + 500); waitTimer.unref?.(); })]);
+      if (waitTimer !== undefined) clearTimeout(waitTimer);
     }
   }
 
@@ -452,5 +469,8 @@ export async function verifyIsolation(options: AppServerTransportOptions & { set
     return { mcpServersStarted: names, startupNotifications, isolated: names.length === 0 };
   } finally {
     session.terminate();
+    let waitTimer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([session.exited, new Promise<void>((resolve) => { waitTimer = setTimeout(resolve, (options.killGraceMs ?? DEFAULT_KILL_GRACE_MS) + 500); waitTimer.unref?.(); })]);
+    if (waitTimer !== undefined) clearTimeout(waitTimer);
   }
 }

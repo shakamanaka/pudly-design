@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentStatus, CodingAgent, CodingAgentEvent, CodingAgentRequest, Diagnostic, RunState } from '../../domain/types.js';
 import { createClaudeDraftReader } from './draft-tracker.js';
-import { parseClaudeTelemetry } from './claude-telemetry.js';
+import { createClaudeTelemetryReader } from './claude-telemetry.js';
 import type { ProviderEffort } from '../../domain/providers.js';
 import { killCliHandle, runCliTransport, type CliProcessHandle, type CliTransportOptions, type CliTransportResult } from './cli-transport.js';
 import { claudeEnvironment } from './claude-runtime.js';
@@ -57,13 +57,20 @@ export class ClaudeCodeAdapter implements CodingAgent {
       const startedMs = Date.now();
       yield { type: 'attempt-input', runId: request.runId, prompt };
       const drafts = createClaudeDraftReader(request.runId, capabilities);
+      const telemetryReader = createClaudeTelemetryReader();
       const pending: CodingAgentEvent[] = [];
       let wake: (() => void) | undefined;
       try {
         const transport = runCliTransport({
           executable: this.options.executable, args, prompt, env: claudeEnvironment(this.options.authSource, this.options.credential), cwd: workingDirectory, signal, handle: run,
           options: { ...this.options, timeoutMs: designGenerationTimeout(request, this.options.timeoutMs), allowNonzeroExit: true },
-          onStdout: chunk => { pending.push(...drafts.feed(chunk)); wake?.(); },
+          // Partial-message envelopes are ~30x the payload: stream them to drafts and telemetry without retaining them.
+          onLine: line => {
+            telemetryReader.feedLine(line);
+            if (!line.slice(0, 40).includes('"type":"stream_event"')) return false;
+            pending.push(...drafts.feedLine(line)); wake?.();
+            return true;
+          },
         });
         const state: { settled: boolean; outcome?: { ok: true; value: CliTransportResult | null } | { ok: false; error: unknown } } = { settled: false };
         void transport.then(value => { state.outcome = { ok: true, value }; }, error => { state.outcome = { ok: false, error }; }).finally(() => { state.settled = true; wake?.(); });
@@ -78,7 +85,7 @@ export class ClaudeCodeAdapter implements CodingAgent {
       if (run.cancelRequested || signal.aborted || stdout === null) { run.state = 'CANCELLED'; run.finishedAt = new Date().toISOString(); yield lifecycleEvents(request.runId, 'CANCELLED'); return; }
       run.state = 'VALIDATING_OPERATIONS'; yield lifecycleEvents(request.runId, 'VALIDATING_OPERATIONS');
       // Telemetry is observational and is reported even when the attempt then fails.
-      const telemetry = parseClaudeTelemetry(stdout.stdout, Date.now() - startedMs);
+      const telemetry = telemetryReader.finish(Date.now() - startedMs);
       if (telemetry) yield { type: 'telemetry', runId: request.runId, telemetry };
       const responseBody = this.responseBody(stdout.stdout, telemetry?.formatRetries?.count);
       if (stdout.exitCode !== 0) throw new ProviderAdapterError('Claude Code exited unsuccessfully without a recognized structured provider error.', 'provider.cli_failed');

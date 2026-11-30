@@ -69,6 +69,8 @@ export function createClaudeDraftReader(runId: string, capabilities: readonly Op
     return [];
   };
   return {
+    /** Feeds one complete stdout line. */
+    feedLine(line: string): DraftEvent[] { return handle(line); },
     feed(chunk: string): DraftEvent[] {
       buffer += chunk;
       const lines = buffer.split(/\r?\n/);

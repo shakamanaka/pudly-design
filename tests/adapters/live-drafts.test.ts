@@ -112,13 +112,13 @@ describe('isolated Codex home auth sync-back', () => {
     expect(await readFile(join(real, 'auth.json'), 'utf8')).toBe(before);
   });
 
-  it('does not overwrite a real file that was refreshed more recently by someone else', async () => {
+  it('keeps the real file and reports a conflict when both sides changed (even without last_refresh)', async () => {
     const { real, isolated } = await homes();
     const home = await createIsolatedCodexHome(isolated, real);
     await writeFile(join(isolated, 'auth.json'), JSON.stringify({ tokens: { refresh_token: 'r2' }, last_refresh: '2026-02-01T00:00:00Z' }));
-    const newer = JSON.stringify({ tokens: { refresh_token: 'r3' }, last_refresh: '2026-03-01T00:00:00Z' });
+    const newer = JSON.stringify({ tokens: { refresh_token: 'r3' } });
     await writeFile(join(real, 'auth.json'), newer);
-    expect(await home.dispose()).toBe('skipped');
+    expect(await home.dispose()).toBe('conflict');
     expect(await readFile(join(real, 'auth.json'), 'utf8')).toBe(newer);
   });
 });
@@ -170,7 +170,7 @@ async function liveSetup(script: (child: FakeChild, env: NodeJS.ProcessEnv) => v
   const original = JSON.stringify({ tokens: { refresh_token: 'old' }, last_refresh: '2026-01-01T00:00:00Z' });
   await writeFile(join(realHome, 'auth.json'), original, { mode: 0o600 });
   const server = appServer(script);
-  const adapter = new CodexCliAdapter({ live: true, sourceCodexHome: realHome, tempRoot: root, appServerSpawn: server.spawn, verifyAppServerIsolation: async () => true, ...extra });
+  const adapter = new CodexCliAdapter({ live: true, extraDisabledFeatures: [], sourceCodexHome: realHome, tempRoot: root, appServerSpawn: server.spawn, verifyAppServerIsolation: async () => true, ...extra });
   return { root, realHome, original, adapter, ...server };
 }
 
@@ -198,7 +198,7 @@ describe('CodexCliAdapter app-server path', () => {
     expect(telemetry).toMatchObject({ telemetry: { providerSessionId: 'thr-live', usage: { inputTokens: 10, outputTokens: 20, reasoningOutputTokens: 5 } } });
     expect(events.some(event => event.type === 'attempt-input')).toBe(true);
     expect(JSON.parse(await readFile(join(realHome, 'auth.json'), 'utf8')).tokens.refresh_token).toBe('rotated');
-    expect((await readdir(root)).filter(name => name.startsWith('codex-design-run-'))).toEqual([]);
+    expect((await readdir(root)).filter(name => name.startsWith('pudly-codex-live-'))).toEqual([]);
   });
 
   it('syncs the token back and removes the isolated home when the run is cancelled', async () => {
@@ -213,7 +213,7 @@ describe('CodexCliAdapter app-server path', () => {
     expect(error).toBeUndefined();
     expect(events.some(event => event.type === 'state' && event.state === 'CANCELLED')).toBe(true);
     expect(JSON.parse(await readFile(join(realHome, 'auth.json'), 'utf8')).tokens.refresh_token).toBe('rotated-cancel');
-    expect((await readdir(root)).filter(name => name.startsWith('codex-design-run-'))).toEqual([]);
+    expect((await readdir(root)).filter(name => name.startsWith('pudly-codex-live-'))).toEqual([]);
   });
 
   it('syncs the token back when the turn fails', async () => {
@@ -235,7 +235,7 @@ describe('CodexCliAdapter app-server path', () => {
     await writeFile(join(realHome, 'auth.json'), '{}');
     let spawned = 0;
     const adapter = new CodexCliAdapter({
-      live: true, sourceCodexHome: realHome, tempRoot: root, verifyAppServerIsolation: async () => false,
+      live: true, extraDisabledFeatures: [], sourceCodexHome: realHome, tempRoot: root, verifyAppServerIsolation: async () => false,
       appServerSpawn: () => { spawned += 1; throw new Error('must not start'); },
       executable: await execFixture(root),
     });
@@ -253,7 +253,7 @@ describe('CodexCliAdapter app-server path', () => {
     await mkdir(realHome, { recursive: true });
     await writeFile(join(realHome, 'auth.json'), '{}');
     const adapter = new CodexCliAdapter({
-      live: true, sourceCodexHome: realHome, tempRoot: root, verifyAppServerIsolation: async () => true,
+      live: true, extraDisabledFeatures: [], sourceCodexHome: realHome, tempRoot: root, verifyAppServerIsolation: async () => true,
       appServerSpawn: () => { throw new Error('no such binary'); },
       executable: await execFixture(root),
     });

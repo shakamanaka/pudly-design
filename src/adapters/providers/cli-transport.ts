@@ -1,8 +1,11 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { setTimeout as delay } from 'node:timers/promises';
 import { MAX_PROVIDER_OUTPUT_BYTES, ProviderAdapterError } from './shared.js';
 
-export type CliTransportOptions = { timeoutMs?: number; maxOutputBytes?: number; killGraceMs?: number; allowNonzeroExit?: boolean };
+/** Generous safety bound on total streamed-only bytes (partial-message envelopes). */
+export const MAX_STREAMED_BYTES = 32 * 1024 * 1024;
+export type CliTransportOptions = { timeoutMs?: number; maxOutputBytes?: number; maxStreamedBytes?: number; killGraceMs?: number; allowNonzeroExit?: boolean };
 export type CliProcessHandle = { child?: ChildProcessWithoutNullStreams; cancelRequested: boolean };
 export type CliTransportResult = { stdout: string; exitCode: number | null };
 
@@ -15,8 +18,12 @@ export async function runCliTransport(input: {
   signal: AbortSignal;
   handle: CliProcessHandle;
   options?: CliTransportOptions;
-  /** Observes stdout as it arrives (e.g. for live drafts). Must not throw. */
-  onStdout?: (chunk: string) => void;
+  /**
+   * Sees every complete stdout line as it arrives (e.g. for live drafts). Returning true marks the line as
+   * streamed-only: it is not retained in `stdout` and does not count against the output cap (it counts
+   * against `maxStreamedBytes`). Must not throw.
+   */
+  onLine?: (line: string) => boolean;
 }): Promise<CliTransportResult | null> {
   const timeoutMs = input.options?.timeoutMs ?? 300_000;
   const maxOutputBytes = input.options?.maxOutputBytes ?? MAX_PROVIDER_OUTPUT_BYTES;
@@ -55,13 +62,35 @@ export async function runCliTransport(input: {
   const timeout = setTimeout(() => { timedOut = true; terminate(); }, timeoutMs);
   child.once('error', error => { processError = error; });
   child.once('close', code => { exitCode = code; });
-  child.stdout.on('data', (chunk: Buffer) => {
-    outputBytes += chunk.byteLength;
-    if (outputBytes + stderrBytes > maxOutputBytes) { processError = new ProviderAdapterError('Provider output exceeded the configured size limit.', 'agent.output_too_large'); terminate(); return; }
-    const text = chunk.toString('utf8');
-    stdout += text;
-    try { input.onStdout?.(text); } catch { /* observers never fail the run */ }
-  });
+  const decoder = new StringDecoder('utf8');
+  const maxStreamedBytes = input.options?.maxStreamedBytes ?? MAX_STREAMED_BYTES;
+  let streamedBytes = 0;
+  let partial = '';
+  const overOutput = () => { processError = new ProviderAdapterError('Provider output exceeded the configured size limit.', 'agent.output_too_large'); terminate(); };
+  const handleLine = (line: string, terminated: boolean) => {
+    let consumed = false;
+    try { consumed = input.onLine?.(line) === true; } catch { /* observers never fail the run */ }
+    const bytes = Buffer.byteLength(line, 'utf8') + 1;
+    if (consumed) {
+      streamedBytes += bytes;
+      if (streamedBytes > maxStreamedBytes) overOutput();
+      return;
+    }
+    outputBytes += bytes;
+    if (outputBytes + stderrBytes > maxOutputBytes) { overOutput(); return; }
+    stdout += terminated ? `${line}\n` : line;
+  };
+  const feed = (text: string) => {
+    partial += text;
+    let at: number;
+    while ((at = partial.indexOf('\n')) >= 0) {
+      const raw = partial.slice(0, at);
+      partial = partial.slice(at + 1);
+      handleLine(raw.endsWith('\r') ? raw.slice(0, -1) : raw, true);
+    }
+  };
+  child.stdout.on('data', (chunk: Buffer) => { feed(decoder.write(chunk)); });
+  child.stdout.on('end', () => { feed(decoder.end()); if (partial) { const rest = partial; partial = ''; handleLine(rest, false); } });
   child.stderr.on('data', (chunk: Buffer) => {
     stderrBytes += chunk.byteLength;
     if (outputBytes + stderrBytes > maxOutputBytes) { processError = new ProviderAdapterError('Provider output exceeded the configured size limit.', 'agent.output_too_large'); terminate(); }
