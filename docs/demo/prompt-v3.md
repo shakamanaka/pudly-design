@@ -30,12 +30,20 @@ Lo que falta frente a Arles:
 - Hay dos fotos fuera de tema: el edificio de vidrio y la batería violeta.
 - Los aliados son nombres tipográficos, no logotipos.
 
+## Ensayos con el código final (30-nov-2026, Sonnet 5.5 low)
+
+| Ensayo | Resultado | Total | Costo |
+| --- | --- | --- | --- |
+| 1 | 169 operaciones guardadas. La revisión falló a 375 px por la fila «FUERA DEL VALLE» + flecha con ancho *hug*. Se corrigieron el prompt y el brief. | 214 s | USD 0,46 |
+| 2 | 130 operaciones guardadas. La revisión falló a 768 px por un falso solapamiento: los glifos sobrepasaban el `line-height` 0,9. Se corrigió el detector y se añadió una prueba de navegador. | 175 s | USD 0,35 |
+| **3** | **SUCCEEDED: 132 operaciones al primer intento, revisión aprobada en 375, 768 y 1440 px, primer borrador a los 45 s.** Luego, la edición del botón en el hero: 3 operaciones, 9 s, USD 0,10. | **171 s** | **USD 0,37** |
+
 ## Cadena para la demo
 
-**Conexión:** Claude Code · Sonnet 5.5 · Low (Cuenta 2 o la principal). **Proyecto de respaldo:** «NIEBLA ALTA · Arles v3», revisión 3.
+**Conexión:** Claude Code · Sonnet 5.5 · Low (Cuenta 2 o la principal). **Proyecto de respaldo:** «NIEBLA ALTA · Ensayo 3», revisión 2, ya con el botón.
 
 1. **Generar:** el prompt de arriba, en un proyecto nuevo. Tarda unos 3 minutos y cuesta unos USD 0,35.
-2. **Editar con IA sobre una selección:** selecciona el bloque **«Titular hero»** y pide:
+2. **Editar con IA sobre una selección:** selecciona el bloque de texto del hero (en el ensayo se llamó **«Texto hero»**) y pide:
    ```text
    Debajo de las cuatro líneas en mayúsculas del bloque seleccionado, añade un botón naranja #E8643A con el texto «VER PROGRAMA» en eyebrow verde casi negro #12201B, alineado a la izquierda, con 14 px de padding vertical y 24 px horizontal. No cambies el titular ni la foto.
    ```

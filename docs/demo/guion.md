@@ -1,13 +1,12 @@
 # Guion de demo · Pudly · 5 minutos
 
-**Para:** asesor del semillero. **Servidor:** `http://localhost:5174`, biblioteca de demo (`PUDLY_DATA_DIR=.codex-design/demo-library`). **Prompt:** `docs/demo/prompt.md`.
+**Para:** asesor del semillero. **Arranque:** `docs/demo/arranque.md`. **Prompt y ediciones:** `docs/demo/prompt-v3.md`.
 
 **Antes de empezar:**
-- Pudly abierto en el 5174 con la biblioteca de demo limpia.
-- La conexión elegida ya verificada en *Model & connection*.
-- El prompt copiado en el portapapeles.
-- El proyecto de respaldo «NIEBLA ALTA · Haiku», ya generado con el mismo prompt (revisión 2), en la biblioteca y abierto en una segunda pestaña por si la corrida en vivo falla.
-- Conexión recomendada: **Claude Code · Haiku 5.5 · Low**, que dio el mejor resultado. Codex Luna low es la alternativa.
+- Pudly abierto en Chrome (pestaña) y en una ventana tipo app (`--app`), las dos sobre `http://localhost:5174`.
+- En *Model & connection*: **Claude Code · Sonnet 5.5 · Low**, verificada con *Test connection*.
+- El prompt v3 en el portapapeles.
+- El proyecto de respaldo **«NIEBLA ALTA · Ensayo 3»** (revisión 2, ya con el botón) abierto en la ventana de app.
 
 ---
 
@@ -15,61 +14,62 @@
 
 > "Pudly convierte una petición en lenguaje natural en un **documento de diseño editable**. No genera una imagen ni HTML suelto: el modelo propone **operaciones tipadas** (crear nodo, cambiar estilo, mover) y la aplicación las valida, las aplica de forma atómica y las versiona. El canvas, la exportación a Vue y el plugin de Figma se derivan de ese documento."
 
-Señalar las tres zonas: capas a la izquierda, canvas al centro e inspector a la derecha.
+Señalar las zonas: capas a la izquierda, canvas al centro, inspector a la derecha.
 
-## 0:30–2:00 · Crear en vivo
+## 0:30–1:00 · Lanzar la corrida (que siga construyendo mientras hablas)
 
-1. Crear un proyecto en **Projects** (por ejemplo, «Demo en vivo»), pegar el prompt de NIEBLA ALTA y pulsar **Generate design**. Con Haiku tarda unos 2,5 minutos: narrar mientras tanto.
-2. Mientras corre, narrar:
-   - "El primer borrador aparece en unos segundos (*Live draft · not validated*). Son las operaciones que el modelo va emitiendo, analizadas de forma incremental."
-   - "Las fotos salen de un **banco local de 104 fotografías CC0** (StockSnap vía Openverse) que curamos a mano: sin rostros en primer plano, sin logos y sin texto. El modelo no inventa URLs. A cada corrida se le ofrecen las 40 fotos más relevantes para la petición, y el esquema solo acepta esos ids."
-   - "Antes de guardar, Pudly revisa la composición: contraste de texto, desbordes a 375, 768 y 1440 px, y límites de los vectores. Si algo falla, pide **una** reparación con los hallazgos concretos, por ejemplo qué texto falla y con qué ratio de contraste."
-3. Cuando termine, cambiar entre **Desktop / Tablet / Mobile** en la barra superior.
+1. En **Projects**, crear «Demo en vivo».
+2. Pegar el prompt v3 y pulsar **Generate design**.
+3. Mientras tanto:
+   - "Le pedimos el lenguaje de un gran festival cultural europeo: foto a sangre, titulares de cartel, franjas de color y retículas editoriales. Tomamos como referencia el sitio de Les Rencontres d'Arles. Usamos su estructura, no su contenido: los textos son ficticios y las fotos salen de **nuestro banco de 104 fotografías CC0**, curado a mano, sin rostros en primer plano, logos ni texto."
+   - "El modelo no inventa URLs. A cada corrida se le ofrecen las 40 fotos más relevantes, y el esquema solo acepta esos ids."
 
-## 2:00–3:00 · Panel Runs: métricas y repetición
+## 1:00–2:30 · Mientras construye: el borrador en vivo y la historia de la noche
 
-1. Abrir **Runs** y la corrida recién hecha.
-2. Mostrar la línea de tiempo de intentos, las fases, los tokens por categoría y la duración.
-   - Las cifras vienen del proveedor; el tiempo de reloj se guarda aparte.
-   - En Claude también aparece el costo reportado.
-3. Abrir el prompt exacto enviado y su delta respecto al intento anterior.
-4. **Build replay:** reproducir la construcción operación por operación hasta la revisión guardada.
+- A los ~45 s aparece el primer **borrador en vivo** (*Live draft · not validated*). Son las operaciones que el modelo va emitiendo, analizadas de forma incremental. La página se arma sola.
+- Contar el antes y el después (tener las capturas a mano):
+  > "Anoche, con Haiku, el resultado era legible pero tímido: titular de 32 px, foto de miniatura, agenda de tabla. Lo criticamos con dureza y encontramos **techos del producto**, no solo del modelo. No había tipografía de cartel. El texto no podía escalar entre móvil y escritorio. No había forma de poner texto sobre una foto. El control de contraste daba falsos positivos. Y el texto no se podía anclar abajo. Arreglamos cada uno con especificación y pruebas, y el mismo tipo de petición pasó de plantilla a esto."
+- Al terminar (unos 3 minutos con Sonnet), Pudly pasa la **revisión del navegador a 375, 768 y 1440 px**. Cambiar entre **Desktop / Tablet / Mobile** en la barra superior.
 
-> "Por ejemplo, en esta corrida la primera propuesta tenía una fila de la agenda que se desbordaba a 768 px. El control la detectó **antes de guardar**, pidió una reparación con ese hallazgo, y lo guardado ya pasa la revisión del navegador en los tres tamaños."
+## 2:30–3:15 · Panel Runs: métricas y repetición
 
-> "Esto nos permitió medir. Con Claude Haiku, el **formato compacto** del protocolo redujo la mediana de tokens de salida de 46,5 k a 15,7 k, la duración de 164 s a 63 s y el costo de USD 0,0265 a 0,0093 por página (n = 6 por brazo). Además, ningún resultado se degradó, frente a 3 de 6 con el formato verboso. La caída de reintentos (4/6 → 1/6) todavía no es concluyente (p ≈ 0,24), y así lo reportamos."
+1. Abrir **Runs** y la corrida recién hecha: intentos, fases, tokens por categoría, costo reportado por el proveedor, duración y prompt exacto.
+2. **Replay build:** reproducir la construcción operación por operación.
 
-## 3:00–4:00 · Editar
+> "Esto nos permite medir en lugar de opinar. Con Claude Haiku, el **formato compacto** del protocolo bajó la mediana de tokens de salida de 46,5 k a 15,7 k, la duración de 164 s a 63 s y el costo de USD 0,0265 a 0,0093 por página (n = 6 por brazo). La caída de reintentos (4/6 → 1/6) todavía no es concluyente (p ≈ 0,24), y así lo reportamos."
 
-1. **Desde el inspector:** seleccionar el titular en el canvas y, en **Content**, cambiarlo a «Donde la niebla suena» (salir con Tab). Se guarda como nueva revisión, con antes y después y botón **Restore**. Seleccionar la foto protagonista y cambiar **Height · px**. Mostrar **Undo**.
-2. **Con IA sobre una selección:** seleccionar la capa **Agenda editorial** y pedir la edición de seguimiento de `docs/demo/prompt.md` (añadir el filete que falta y destacar las fechas). Con Haiku tarda unos 20 s y cuesta menos de un centavo de dólar.
-   - "La corrida solo puede tocar lo seleccionado. El alcance lo impone la aplicación, no el prompt; en *Run context* se ve el alcance: 1 seleccionado, 27 nodos."
+## 3:15–4:15 · Editar
 
-## 4:00–4:45 · Exportar
+1. **Con IA sobre una selección:** seleccionar el bloque **«Texto hero»** y pedir el botón «VER PROGRAMA» (texto en `prompt-v3.md`). En el ensayo tardó 9 s y costó USD 0,10, con 3 operaciones.
+   - "La corrida solo puede tocar lo seleccionado. El alcance lo impone la aplicación, no el prompt."
+2. **Desde el inspector:** seleccionar «EXPLORA EL VALLE», cambiar **Content** a «ESCUCHA EL VALLE» y salir con Tab. Mostrar el historial (antes y después, **Restore**) y luego **Undo**.
 
-1. **Vue:** descargar el zip. Contiene el proyecto Vue, las fotos usadas en `src/assets/image-bank/` y `ATTRIBUTION.md` con la licencia, el autor y la fuente de cada foto.
-2. **Native:** el JSON del documento con un bloque `imageBank` de procedencia (id, licencia, autor, fuente y sha256).
-3. **Figma plugin:** el script del plugin.
-   - Las imágenes todavía no se incrustan; la exportación lo informa explícitamente como omisión.
+## 4:15–4:45 · Exportar
+
+- **Vue:** el zip trae el proyecto Vue, las fotos usadas en `src/assets/image-bank/` y `ATTRIBUTION.md` con la licencia, el autor y la fuente de cada foto. El proyecto exportado compila.
+- **Native:** `design.codex.json`, el documento puro, más `image-bank.json` con la procedencia (licencia, autor, fuente y sha256).
+- **Figma plugin:** el script. Las fotos todavía no se incrustan, y la exportación lo informa explícitamente.
 
 ## 4:45–5:00 · Cierre
 
-> "Lo que sigue es medir la calidad visual con una rúbrica, incrustar las imágenes en Figma y ampliar el banco. Todo cambio pasa por especificaciones de OpenSpec con trazabilidad a pruebas: hoy son 575 pruebas unitarias y de integración, más 19 de navegador."
+> "Lo siguiente es que las ediciones con IA puedan cambiar reglas responsive y tipografía sin borrar y recrear, incrustar fotos en Figma y ampliar el banco. Todo cambio pasa por especificaciones OpenSpec con trazabilidad a pruebas: hoy son 597 pruebas unitarias y de integración, más 20 de navegador."
 
 ---
 
-## Cifras de respaldo (reales, de esta semana)
+## Cifras de respaldo (reales)
 
-| Corrida | Proveedor | Resultado | Duración | Tokens (entrada / salida) |
+| Corrida | Modelo | Resultado | Tiempo | Costo |
 | --- | --- | --- | --- | --- |
-| NIEBLA ALTA #1 | Codex gpt-6-luna low | Rechazada por contraste tras 1 reparación (texto claro sobre naranja) | 263 s | 28,0 k / 7,1 k + 28,1 k / 7,2 k |
-| NIEBLA ALTA #2 (paleta con reglas de contraste) | Codex gpt-6-luna low | 33 operaciones, revisión 1 guardada; aviso de desborde a 768 px en la agenda | 129 s | 28,1 k / 6,7 k |
-| **NIEBLA ALTA #3 (elegida)** | **Claude Haiku 5.5 low** | **49 operaciones, 4 fotos del banco. El control previo detectó una fila larga a 768 px y una reparación la corrigió. Render limpio en 375, 768 y 1440 px.** | **155 s** | **37,1 k salida · USD 0,0263** |
-| Edición IA sobre la agenda | Claude Haiku 5.5 low | 7 operaciones, solo dentro de la selección | 19 s | 4,4 k salida · USD 0,0083 |
-| Aceptación en vivo (29-nov) | Claude Haiku low | 47 operaciones al primer intento; primer borrador a los 38 s | 66 s | costo USD 0,0106 |
-| Aceptación en vivo (29-nov) | Codex Luna low | 33 operaciones; primer borrador a los 7 s | 232 s | — |
+| **Ensayo 3, prompt v3 (30-nov)** | **Sonnet 5.5 low** | **132 operaciones al primer intento. Revisión del navegador aprobada en 375, 768 y 1440 px. Primer borrador a los 45 s.** | **171 s** | **USD 0,37** |
+| Edición IA: botón en el hero | Sonnet 5.5 low | 3 operaciones dentro de la selección | 9 s | USD 0,10 |
+| Edición IA: franja TALLERES (Cuenta 2) | Sonnet 5.5 low | 4 operaciones: borra y recrea el bloque anclado abajo | 7 s | USD 0,10 |
+| NIEBLA v1 (29/30-nov) | Haiku 5.5 low | 49 operaciones y 4 fotos; diseño tímido (el "antes") | 155 s | USD 0,026 |
+| NIEBLA v1 | Codex gpt-6-luna low | 33 operaciones; desborde a 768 px | 129 s | — |
+
+Los ensayos 1 y 2 del prompt v3 encontraron dos fallos del producto: el texto de cartel en una fila *hug* a 375 px, y un falso solapamiento por el `line-height` ajustado. Se corrigieron antes del ensayo 3.
 
 ## Si algo falla en vivo
 
-- **La corrida falla en la revisión de composición:** es una buena oportunidad. Abrir **Runs** y mostrar el hallazgo concreto y el intento de reparación. Así es como el sistema se niega a guardar un diseño ilegible.
-- **El proveedor no responde:** pasar a la pestaña de respaldo y seguir desde "Panel Runs".
+- **La revisión de composición o del navegador marca algo:** abrir **Runs** y mostrar el hallazgo concreto y el intento de reparación. Así es como el sistema se niega a dar por bueno un diseño roto.
+- **El proveedor no responde o tarda demasiado:** pasar a la ventana de app con «NIEBLA ALTA · Ensayo 3» y seguir desde "Panel Runs".
+- **Vas justo de tiempo:** no esperes a que termine. Sigue con Runs y la edición sobre «Ensayo 3» y vuelve a la corrida al final.
