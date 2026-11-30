@@ -1,5 +1,5 @@
 import type { CodingAgentRequest, ColorValue, DesignDocument, DesignNode, Diagnostic } from '../domain/types';
-import { resolveMeasure, resolveResponsiveLayout } from '../domain';
+import { isBankAssetId, resolveMeasure, resolveResponsiveLayout } from '../domain';
 import { inferDesignIntent } from './design-brief';
 
 type Rgb = readonly [number, number, number];
@@ -139,7 +139,12 @@ export function assessPageComposition(document: DesignDocument, request: CodingA
   const textRoles = new Set(texts.map(node => node.kind === 'text' ? JSON.stringify([node.textStyle.typographyTokenId, node.textStyle.fontSize, node.textStyle.weight]) : ''));
   if (textRoles.size < 2) error('quality.typography', 'Give headings and body content visibly distinct typography using supported tokens or explicit sizes.');
   const imageLed = /\b(store|shop|blog|landing)\b/i.test(request.prompt) && !/\b(no images?|without (images?|illustrations?)|text[- ]only)\b/i.test(request.prompt);
-  if (imageLed && !nodes.some(node => node.kind === 'vector' && node.pathData.trim())) error('quality.visual-content', 'Add authored native vector illustration content for this image-led page. Do not substitute empty media boxes, labels or emoji for the visual composition.');
+  // A curated bank photograph is real visual content; so is an authored vector.
+  const hasVisual = nodes.some(node => (node.kind === 'vector' && node.pathData.trim()) || (node.kind === 'image' && isBankAssetId(node.assetId)));
+  const photosOffered = (request.imageBank?.offered.length ?? 0) > 0;
+  if (imageLed && !hasVisual) error('quality.visual-content', photosOffered
+    ? 'Add visual content for this image-led page: an offered bank photograph as an image node (or authored native vectors for simple marks). Do not substitute empty media boxes, labels or emoji for the visual composition.'
+    : 'Add authored native vector illustration content for this image-led page. Do not substitute empty media boxes, labels or emoji for the visual composition.');
   if (imageLed) {
     for (const node of nodes) {
       const mobile = resolveResponsiveLayout(document, node, 375);
@@ -153,7 +158,8 @@ export function assessPageComposition(document: DesignDocument, request: CodingA
       }
     }
   }
-  if (imageLed) {
+  // Long hugging copy in a tablet row overflows 768px on any page, not only image-led ones (it is language-independent).
+  {
     let longTabletRow = false;
     walkVisiblePage(document, page, 768, (node) => {
       if (resolveResponsiveLayout(document, node, 768).layout.mode !== 'horizontal') return;

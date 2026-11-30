@@ -123,6 +123,14 @@ describe('page composition structural checks', () => {
     expect(assessPageComposition(document, request(createDocument('Puppy shop'), 'Build a text-only puppy shop page')).map(issue => issue.code)).toEqual([]);
   });
 
+  it('accepts a bank photograph as the visual content of an image-led page', () => {
+    const document = compositionDocument();
+    document.nodes['hero-art'] = { ...createNodeBase('hero-art', 'Cordillera entre niebla'), kind: 'image', assetId: 'bank:niebla-03', fit: 'cover' } as DesignDocument['nodes'][string];
+    expect(assessPageComposition(document, request(createDocument('Puppy shop'))).map(issue => issue.code)).not.toContain('quality.visual-content');
+    document.nodes['hero-art'] = { ...createNodeBase('hero-art', 'Unknown asset'), kind: 'image', assetId: 'asset_123', fit: 'cover' } as DesignDocument['nodes'][string];
+    expect(assessPageComposition(document, request(createDocument('Puppy shop'))).map(issue => issue.code)).toContain('quality.visual-content');
+  });
+
   it('ignores hidden content when counting visible page composition', () => {
     const document = compositionDocument();
     for (const id of ['navigation', 'hero', 'catalog', 'footer', 'brand', 'shop-link', 'heading', 'intro', 'hero-art', 'catalog-title', 'product-copy', 'trust-copy', 'footer-copy']) {

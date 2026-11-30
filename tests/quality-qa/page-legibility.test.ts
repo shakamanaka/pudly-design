@@ -153,6 +153,11 @@ describe('page legibility structural checks', () => {
     expect(codes(document)).toContain('quality.tablet-layout');
   });
 
+  it('flags long hug copy in a tablet row on pages without image-led keywords (any language)', () => {
+    expect(codes(rowDocument('hug'), 'Diseña una página editorial para un festival de música')).toContain('quality.tablet-layout');
+    expect(codes(rowDocument('fill'), 'Diseña una página editorial para un festival de música')).not.toContain('quality.tablet-layout');
+  });
+
   it('retains a tablet violation when a later horizontal row is safe', () => {
     const document = rowDocument('hug');
     const root = document.nodes.root as FrameNode;
