@@ -20,3 +20,6 @@ test-results/
 
 # Agent worktrees
 .claude/worktrees/
+
+# Image bank files (fetched by npm run image-bank:fetch)
+image-bank/files/

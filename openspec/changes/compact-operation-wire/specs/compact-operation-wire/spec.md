@@ -39,3 +39,10 @@ The change SHALL be accepted only with a recorded A/B measurement. Both arms use
 #### Scenario: Recorded comparison
 - **WHEN** the compact wire format is evaluated
 - **THEN** `docs/compact-wire-measurement.md` lists both arms and the raw evidence paths, and states the result without overstating it
+
+### Requirement: Flat responsive overrides
+Provider responses SHALL accept flat responsive entries that name the breakpoint and carry the overridden members directly. The parser SHALL normalize them to canonical responsive overrides with deterministic ids and priorities.
+
+#### Scenario: Flat tablet override
+- **WHEN** a provider proposes `"responsive": [{ "at": "tablet", "layout": { "mode": "horizontal", "gap": 32 } }]`
+- **THEN** the committed node has the same canonical responsive override as the equivalent verbose form
