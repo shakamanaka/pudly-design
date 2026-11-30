@@ -483,7 +483,20 @@ export class ProjectService implements ProjectLibrary {
       const allowed = request.selectedNodeIds.length ? collectSubtree(this.atRevision(request.baseRevision).document, request.selectedNodeIds) : Object.keys(request.documentFragment.nodes);
       const allowedPages = !request.selectedNodeIds.length && request.documentFragment.page ? [request.documentFragment.page.id] : undefined;
       const candidate = applyBatch(current.document, batch, current.appliedBatchIds, { allowedNodeIds: allowed, ...(allowedPages ? { allowedPageIds: allowedPages } : {}) });
-      if (candidate.status === 'rejected') { managed.record.validationResults = candidate.diagnostics; this.markAttempt(managed, 'rejected', candidate.diagnostics, batch.operations); throw new ApplicationError(candidate.diagnostics[0]?.code ?? 'agent.operations', candidate.diagnostics.map(issue => issue.message).join('; ')); }
+      if (candidate.status === 'rejected') {
+        // A first proposal rejected by document validation gets one repair with the located diagnostics instead of discarding the whole batch.
+        if (attempt === 0) {
+          const located = candidate.diagnostics.slice(0, 20).map(issue => ({ ...issue, message: issue.path ? `${issue.message} (at ${issue.path})` : issue.message }));
+          const holder = this.openAttempt(managed);
+          if (holder) { holder.findings = structuredClone(located); this.keepDraft(managed, holder, batch.operations); }
+          managed.record.qaResults = located;
+          this.finishAttempt(managed, 'repair-requested');
+          managed.events.push({ type: 'progress', runId: managed.record.id, phase: 'RUNNING', message: 'Validation rejected the proposal. Requesting one repair before saving.' });
+          for (const issue of located) managed.events.push({ type: 'diagnostic', runId: managed.record.id, diagnostic: { ...issue, severity: 'warning' } });
+          continue;
+        }
+        managed.record.validationResults = candidate.diagnostics; this.markAttempt(managed, 'rejected', candidate.diagnostics, batch.operations); throw new ApplicationError(candidate.diagnostics[0]?.code ?? 'agent.operations', candidate.diagnostics.map(issue => issue.message).join('; '));
+      }
       const quality = assessPageComposition(candidate.document, request);
       // The findings are kept on the attempt before qaResults is overwritten by the next one.
       const findingsHolder = this.openAttempt(managed);

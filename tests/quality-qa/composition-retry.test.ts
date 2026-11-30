@@ -129,6 +129,46 @@ describe('precommit composition repair integration', () => {
     expect(service.getRun(runId).events.every(event => event.runId === runId)).toBe(true);
   });
 
+  it('repairs a first proposal rejected by document validation, with the failing path in the feedback', async () => {
+    const invalid = (pageId: string): Operation[] => pageProposal(pageId).map(operation => {
+      if (operation.type !== 'node.create' || operation.node.id !== 'hero') return operation;
+      const node = structuredClone(operation.node);
+      node.layout.mode = 'free'; // children of a free frame need positions, which this proposal omits
+      return { ...operation, node };
+    });
+    const agent = new SequenceAgent([
+      request => ({ operations: invalid(request.documentFragment.page!.id) }),
+      request => ({ operations: pageProposal(request.documentFragment.page!.id) }),
+    ]);
+    const { service, document } = await createService(agent);
+    const pageId = document.pageOrder[0]!;
+    const { runId } = await service.startRun('Build a simple puppy shop page', [], 0);
+    await waitForState(service, runId, ['RENDERING', 'FAILED']);
+
+    const run = service.getRun(runId).run;
+    expect(agent.requests).toHaveLength(2);
+    expect(agent.requests[1]?.prompt).toContain('requires finite x/y position');
+    expect(agent.requests[1]?.prompt).toContain('(at $.nodes.');
+    expect(run.state).toBe('RENDERING');
+    expect(run.attempts?.[0]?.outcome).toBe('repair-requested');
+    expect(run.operations).toEqual(pageProposal(pageId));
+  });
+
+  it('fails when the repair is rejected by document validation too', async () => {
+    const invalid = (pageId: string): Operation[] => pageProposal(pageId).map(operation => operation.type === 'node.create' && operation.node.id === 'hero'
+      ? { ...operation, node: { ...structuredClone(operation.node), layout: { ...operation.node.layout, mode: 'free' as const } } }
+      : operation);
+    const agent = new SequenceAgent([
+      request => ({ operations: invalid(request.documentFragment.page!.id) }),
+      request => ({ operations: invalid(request.documentFragment.page!.id) }),
+    ]);
+    const { service } = await createService(agent);
+    const { runId } = await service.startRun('Build a simple puppy shop page', [], 0);
+    await waitForState(service, runId, ['RENDERING', 'FAILED']);
+    expect(service.getRun(runId).run.state).toBe('FAILED');
+    expect(service.getProject()!.document.revision).toBe(0);
+  });
+
   it('fails after one incomplete repair and preserves the original document and history', async () => {
     const agent = new SequenceAgent([
       request => ({ operations: skeletonProposal(request.documentFragment.page!.id) }),
