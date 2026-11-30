@@ -3,6 +3,8 @@ import json, sys, glob, os
 
 D = os.path.dirname(os.path.abspath(__file__))
 
+STATS = []
+
 def analyze(path):
     blocks = {}          # content-block index -> {'name','id','buf'} for current message
     attempts = []        # finished tool_use attempts in order
@@ -43,17 +45,23 @@ def analyze(path):
             final = {k: d.get(k) for k in ('subtype', 'is_error', 'num_turns', 'duration_ms', 'total_cost_usd')}
             final['output_tokens'] = (d.get('usage') or {}).get('output_tokens')
     print(f'== {os.path.basename(path)} final={final}')
+    trial = {'path': path, 'final': final, 'attempts': 0, 'rejected': 0, 'ops': None}
+    STATS.append(trial)
     for i, a in enumerate(attempts):
         raw = a['raw']
         r = results.get(a['id'], {})
+        trial['attempts'] += 1
         info = f"  attempt {i}: bytes={len(raw.encode())} stop_reason={a['stop_reason']} msg_out_tokens={a['msg_output_tokens']} tool_result_error={r.get('is_error')}"
         try:
             obj = json.loads(raw)
             ops = obj.get('operations') if isinstance(obj, dict) else None
             print(info + f" PARSE_OK ops={len(ops) if isinstance(ops, list) else '?'}")
+            if r.get('is_error'): trial['rejected'] += 1
+            elif isinstance(ops, list): trial['ops'] = len(ops)
         except json.JSONDecodeError as ex:
             pos = ex.pos
             ctx = raw[max(0, pos - 160):pos + 80]
+            trial['rejected'] += 1
             print(info + f" PARSE_FAIL: {ex.msg} at char {pos}/{len(raw)}")
             print('    context:', repr(ctx))
             print('    tail:', repr(raw[-160:]))
@@ -64,5 +72,20 @@ def analyze(path):
         if r and r.get('is_error') is not None:
             print('    tool_result:', r['content'][:200])
 
-for p in sorted(glob.glob(os.path.join(D, 'stream-*.jsonl'))):
-    analyze(p)
+def median(xs):
+    xs = sorted(x for x in xs if x is not None)
+    return None if not xs else (xs[len(xs)//2] if len(xs) % 2 else (xs[len(xs)//2-1] + xs[len(xs)//2]) / 2)
+
+dirs = sys.argv[1:] or [D]
+for d in dirs:
+    STATS.clear()
+    for p in sorted(glob.glob(os.path.join(d, 'stream-*.jsonl'))):
+        analyze(p)
+    n = len(STATS); att = sum(t['attempts'] for t in STATS); rej = sum(t['rejected'] for t in STATS)
+    retried = sum(1 for t in STATS if t['attempts'] > 1)
+    ok = sum(1 for t in STATS if t['final'] and t['final'].get('subtype') == 'success')
+    print(f"## SUMMARY {d}: trials={n} success={ok} attempts={att} rejected={rej} ({rej/att:.0%} per attempt) trials_with_retries={retried}"
+          f" median_output_tokens={median([(t['final'] or {}).get('output_tokens') for t in STATS])}"
+          f" median_duration_ms={median([(t['final'] or {}).get('duration_ms') for t in STATS])}"
+          f" median_ops={median([t['ops'] for t in STATS])}"
+          f" median_cost_usd={median([(t['final'] or {}).get('total_cost_usd') for t in STATS])}")

@@ -7,4 +7,4 @@
 - [x] 2.1 The Claude adapter streams with `--include-partial-messages`, accumulates `StructuredOutput` input, and records bounded diagnostics for rejected payloads. Fixture tests.
 
 ## 3. Measurement
-- [ ] 3.1 A/B trials with n ≥ 6 per arm on the same prompt, recorded in `docs/compact-wire-measurement.md` with the evidence paths.
+- [x] 3.1 A/B trials with n ≥ 6 per arm on the same prompt, recorded in `docs/compact-wire-measurement.md` with the evidence paths.
