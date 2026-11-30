@@ -223,3 +223,42 @@ Still open:
 - a successful Claude run that replays to its committed revision (task 4.2);
 - capture of the full rejected `StructuredOutput` input, so a truncation or escape cause can be told apart;
 - the editor shell's fixed 900 px minimum width, which overflows at tablet and mobile widths.
+
+## Compact wire and live progressive build — 2026-11-29
+
+**Diagnosis of the Haiku failures.** We captured the full rejected `StructuredOutput` payloads through `--include-partial-messages`. Four of nine attempts failed with `Expecting ',' delimiter`. Each failure was a bracket-balance error at depth 9, with no truncation and no control characters. Explicit nulls took 23–26 % of the bytes and px literal objects 16 %.
+
+**Change `compact-operation-wire`:**
+- Wire measures accept bare numbers. Uniform padding is a single measure.
+- Codex keeps a strict schema. Claude and MiniMax get a relaxed one where optional members may be omitted.
+- Wire forms are normalized to the unchanged canonical operations.
+- Rejected payloads get bounded diagnostics.
+
+The A/B test ran with n=6 per arm, as recorded in `docs/compact-wire-measurement.md`:
+
+| Metric | Verbose | Compact |
+| --- | --- | --- |
+| Trials needing retries | 4/6 | 1/6 |
+| Degraded results | 3 | 0 |
+| Median output tokens | 46.5k | 15.7k |
+| Median duration | 164 s | 63 s |
+| Median cost (USD) | 0.0265 | 0.0093 |
+
+The retry drop is not yet conclusive (p≈0.24). The remaining failure sits in nested `responsive` overrides.
+
+**Change `live-progressive-build`.** Both providers were verified live:
+- Claude streams `input_json_delta` events.
+- Codex streams `item/agentMessage/delta` through `codex app-server`. `codex exec --json` streams nothing.
+
+What was built:
+- An incremental operations parser (fuzzed with 20k random chunkings).
+- A Codex app-server transport. Its isolation disables features and uses a temporary `CODEX_HOME` holding only a 0600 copy of the auth file, so 0 MCP servers start instead of 6–11. The auth sync-back is sha-guarded, symlink-safe, atomic and swept after crashes. The transport falls back to exec, with a visible warning.
+- Draft events, an in-memory draft held by the service, a draft route, and a live canvas overlay. During repairs the overlay keeps the previous draft dimmed.
+
+Independent QA found a high-severity defect: partial-message envelopes, about 31× the payload, would have exceeded the 1 MiB output cap in production. It was fixed by keeping streamed lines out of the retained output and capping them at 32 MiB. Seven medium and low findings were fixed too, along with a Codex refusal of the form "session is read-only", now handled by `developerInstructions` role framing.
+
+Live UI acceptance:
+- **Claude Haiku:** first draft layers at 39 s, 52 draft operations visible before the composition repair, 40 operations committed at 139 s.
+- **Codex Luna smoke after the fixes:** first draft at 11.4 s, 38 draft operations, 34 operations committed.
+
+Lint, types, build, 555 tests and 19 browser tests passed. The user's Codex login was unchanged throughout.
