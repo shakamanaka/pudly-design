@@ -56,7 +56,8 @@ function buildOperationSchemas(mode: SchemaMode): Record<OperationType, Schema> 
   const partialPadding: Schema = { anyOf: [...measureForms, obj({ top: opt(measure), right: opt(measure), bottom: opt(measure), left: opt(measure) })] };
   const partialLayout: Schema = obj({ mode: opt(enumeration("horizontal", "vertical", "free")), position: opt(position), width: opt(sizing), height: opt(sizing), align: opt(enumeration("start", "center", "end", "stretch")), justify: opt(enumeration("start", "center", "end", "space-between")), gap: opt(measure), padding: opt(partialPadding) });
   // Flat form: the breakpoint name plus the overridden members directly. The verbose canonical form is still parsed but not advertised.
-  const responsive: Schema = arr(obj({ at: nonEmpty, layout: opt(partialLayout), visible: opt(bool) }));
+  // `at` names a breakpoint token: the base layout is already the mobile one, so there is no mobile entry.
+  const responsive: Schema = arr(obj({ at: enumeration("tablet", "desktop"), layout: opt(partialLayout), visible: opt(bool) }));
   const propertyValue: Schema = { anyOf: [str, num, bool, tokenReference] };
   const propertyEntries: Schema = arr(obj({ key: nonEmpty, value: propertyValue }));
   const overrideEntries: Schema = arr(obj({ key: nonEmpty, value: obj({ text: opt(str), visible: opt(bool), style: opt(style), textStyle: opt(textStyle) }) }));
@@ -354,7 +355,7 @@ function wireLayout(value: unknown, partial = false): unknown {
 function wireStyle(value: unknown): unknown { return mapKeys(withNulls(value, STYLE_KEYS), ["radius"], wireMeasure); }
 function wireTextStyle(value: unknown): unknown { return mapKeys(withNulls(value, TEXT_STYLE_KEYS), ["fontSize"], wireMeasure); }
 function wireConstraints(value: unknown): unknown { return mapKeys(withNulls(value === undefined ? {} : value, CONSTRAINT_KEYS), ["left", "right", "top", "bottom"], wireMeasure); }
-const BREAKPOINT_ALIASES: Record<string, string> = { mobile: "breakpoint.mobile", tablet: "breakpoint.tablet", desktop: "breakpoint.desktop" };
+const BREAKPOINT_ALIASES: Record<string, string> = { tablet: "breakpoint.tablet", desktop: "breakpoint.desktop" };
 /** Flat `{at, layout?, visible?}` entries become canonical rules (id `<nodeId>-<at>`, priority from array order); verbose entries pass through. */
 function wireResponsive(value: unknown, nodeId: unknown): unknown {
   if (value === undefined) return [];
@@ -367,6 +368,7 @@ function wireResponsive(value: unknown, nodeId: unknown): unknown {
       const keys = Object.keys(entry).filter((key) => !["at", "layout", "visible"].includes(key));
       if (keys.length) fail("protocol.shape", `responsive[${index}] has unsupported field ${keys[0]}; use at, layout and visible.`);
       const at = strField(entry.at, `responsive[${index}].at`, true);
+      if (at === "mobile") fail("protocol.shape", `responsive[${index}].at is mobile; the base layout is the mobile layout, so put mobile values there and override at tablet or desktop.`);
       const breakpointTokenId = BREAKPOINT_ALIASES[at] ?? at;
       if (seen.has(breakpointTokenId)) fail("protocol.shape", `responsive[${index}].at repeats breakpoint ${breakpointTokenId}.`);
       seen.add(breakpointTokenId);

@@ -10,5 +10,5 @@
 - [x] 3.1 A/B trials with n ≥ 6 per arm on the same prompt, recorded in `docs/compact-wire-measurement.md` with the evidence paths.
 
 ## 4. Flat responsive overrides (follow-up from measurement)
-- [ ] 4.1 The wire `responsive` entries take a flat form `{ at: 'tablet' | 'mobile' | 'desktop' | <breakpoint token id>, layout?, style?, visible?, … }`. Ids and priority are derived from the order, and the form normalizes to canonical overrides. Equivalence tests.
+- [x] 4.1 The wire `responsive` entries take a flat form `{ at: 'tablet' | 'desktop', layout?, visible? }` (the base layout is the mobile layout, so `mobile` is rejected with a diagnostic; full breakpoint token ids are still parsed but not advertised). Ids and priority are derived from the order, and the form normalizes to canonical overrides. Equivalence tests.
 - [ ] 4.2 A/B with n ≥ 6 per arm: compact versus compact plus flat responsive, recorded in `docs/compact-wire-measurement.md`.

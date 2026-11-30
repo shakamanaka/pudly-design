@@ -35,9 +35,8 @@ describe("flat responsive overrides", () => {
     expect(strict).toEqual(parse([{ at: "tablet", layout: { mode: "horizontal", gap: 32 } }]));
   });
 
-  it("maps mobile to its breakpoint token id and lets the domain reject a missing token", () => {
-    expect(parse([{ at: "mobile", visible: true }])[0]).toMatchObject({ node: { responsive: [{ id: "card-mobile", breakpointTokenId: "breakpoint.mobile" }] } });
-    expect(commit(parse([{ at: "mobile", visible: true }])).status).not.toBe("committed");
+  it("rejects mobile because the base layout is the mobile layout", () => {
+    expect(() => parse([{ at: "mobile", visible: true }])).toThrow(/base layout is the mobile layout/);
   });
 
   it("rejects invalid at, duplicates, mixed and unsupported members", () => {
@@ -55,6 +54,7 @@ describe("flat responsive overrides", () => {
       const text = JSON.stringify(buildResponseSchema(caps, { mode }));
       expect(text).not.toContain("breakpointTokenId");
       expect(text).toContain('"at"');
+      expect(text).toContain('"enum":["tablet","desktop"]');
     }
   });
 });
