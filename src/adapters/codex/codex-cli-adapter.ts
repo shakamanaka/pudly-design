@@ -192,7 +192,7 @@ export class CodexCliAdapter implements CodingAgent {
         await mkdir(codexHome, { recursive: true, mode: 0o700 });
         await this.loginWithApiKey(codexHome, run, signal);
       }
-      await writeFile(schemaPath, JSON.stringify(buildResponseSchema(capabilities)), { encoding: "utf8", flag: "wx", mode: 0o600 });
+      await writeFile(schemaPath, JSON.stringify(buildResponseSchema(capabilities, { mode: "strict" })), { encoding: "utf8", flag: "wx", mode: 0o600 });
       if (signal.aborted || run.cancelRequested) { setState("CANCELLED"); yield* events.splice(0); return; }
 
       const args = [
@@ -407,7 +407,7 @@ export class CodexCliAdapter implements CodingAgent {
       buildDesignBrief(request),
       "Only propose operation types listed in operationCapabilities. Do not modify existing nodes outside the provided document fragment. New nodes require new unique IDs.",
       "Use operations to create or edit the design. The application will validate all output and may reject it.",
-      operationReference(request),
+      operationReference(request, "strict"),
       "Input JSON follows:",
       JSON.stringify(request),
     ].join("\n");

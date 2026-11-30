@@ -103,9 +103,9 @@ describe('Spanish design intent', () => {
   });
 });
 
-it('demonstrates valid page wire operations with inset copy and a sized vector', () => {
+it.each(['strict', 'relaxed'] as const)('demonstrates valid %s page wire operations with inset copy and a sized vector', (mode) => {
   const input = request('Diseña una página editorial');
-  const line = operationReference(input).split('\n')[1]!;
+  const line = operationReference(input, mode).split('\n')[1]!;
   const parsed = parseAgentResponse({ operations: JSON.parse(line), summary: 'Page examples' }, ['node.create', 'property.set', 'layout.set', 'style.set']);
   expect(parsed.operations.slice(0, 4)).toMatchObject([
     { type: 'node.create', node: { layout: { align: 'center', width: { kind: 'fill' } } } },

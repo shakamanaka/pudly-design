@@ -36,7 +36,7 @@ export class ClaudeCodeAdapter implements CodingAgent {
 
   async *execute(request: CodingAgentRequest, signal: AbortSignal): AsyncIterable<CodingAgentEvent> {
     if (!request.runId || this.runs.has(request.runId)) throw new ProviderAdapterError('Run ID is missing or already active.', 'run.duplicate');
-    const { prompt, capabilities, schema } = providerPrompt(request, 'Claude Code');
+    const { prompt, capabilities, schema } = providerPrompt(request, 'Claude Code', 'relaxed');
     const run: ActiveRun = { cancelRequested: signal.aborted, state: 'QUEUED', startedAt: new Date().toISOString() };
     this.runs.set(request.runId, run);
     yield lifecycleEvents(request.runId, 'QUEUED');
@@ -44,7 +44,7 @@ export class ClaudeCodeAdapter implements CodingAgent {
       if (signal.aborted) { run.state = 'CANCELLED'; run.finishedAt = new Date().toISOString(); yield lifecycleEvents(request.runId, 'CANCELLED'); return; }
       run.state = 'PLANNING'; yield lifecycleEvents(request.runId, 'PLANNING');
       const args = [
-        '-p', '--output-format', 'stream-json', '--verbose', '--json-schema', JSON.stringify(schema), '--model', this.options.model,
+        '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--json-schema', JSON.stringify(schema), '--model', this.options.model,
         '--no-session-persistence', '--tools', '', '--disallowedTools', 'mcp__*', '--permission-prompts', 'none',
         '--safe-mode', '--restricted',
       ];

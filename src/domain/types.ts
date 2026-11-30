@@ -350,8 +350,21 @@ export type ProviderUsage = {
   outputTokens?: number;
   reasoningOutputTokens?: number;
 };
-/** At most 10 messages of at most 500 characters each. */
-export type ProviderFormatRetries = { count: number; messages: string[] };
+/** Bounded diagnostic of one rejected structured-output payload; the payload itself is never stored. */
+export type ProviderPayloadDiagnostic = {
+  /** UTF-8 size of the streamed tool input. */
+  bytes: number;
+  /** Parse or validation error, at most 500 characters. */
+  error: string;
+  /** JSON parse-error offset, when the runtime reported one. */
+  position?: number;
+  /** At most 240 characters around the error position. */
+  context: string;
+  /** Last at most 160 characters of the payload. */
+  tail: string;
+};
+/** At most 10 messages of at most 500 characters each, and at most 10 payload diagnostics. */
+export type ProviderFormatRetries = { count: number; messages: string[]; payloads?: ProviderPayloadDiagnostic[] };
 /** Only values the provider itself reported (or the adapter measured); absent means unavailable, never zero. */
 export type ProviderTelemetry = {
   usage?: ProviderUsage;

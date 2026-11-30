@@ -1,6 +1,6 @@
 import { CodingAgentError } from '../../domain/agent-error.js';
 import type { CodingAgentRequest, CodingAgentResponse, Diagnostic, OperationType, ProviderTelemetry, ProviderUsage, RunEvent, RunState } from '../../domain/types.js';
-import { AgentProtocolError, buildResponseSchema, parseAgentResponse } from '../codex/protocol.js';
+import { AgentProtocolError, buildResponseSchema, parseAgentResponse, type SchemaMode } from '../codex/protocol.js';
 import { operationReference } from '../codex/operation-reference.js';
 import { buildDesignBrief } from '../../application/design-brief.js';
 
@@ -13,12 +13,13 @@ export class ProviderAdapterError extends CodingAgentError {
   constructor(message: string, code: string) { super(code, message); this.name = 'ProviderAdapterError'; }
 }
 
-export function providerPrompt(request: CodingAgentRequest, providerName: string): { prompt: string; capabilities: OperationType[]; schema: Record<string, unknown> } {
+/** `mode` selects the wire schema: Claude Code and MiniMax use 'relaxed'; Codex builds its own strict prompt. */
+export function providerPrompt(request: CodingAgentRequest, providerName: string, mode: SchemaMode): { prompt: string; capabilities: OperationType[]; schema: Record<string, unknown> } {
   if (!request.runId || !Array.isArray(request.operationCapabilities) || request.operationCapabilities.length === 0) throw new ProviderAdapterError('No design operation capabilities were negotiated.', 'capability.empty');
   const capabilities = [...new Set(request.operationCapabilities)];
   if (capabilities.some(value => !KNOWN_OPERATIONS.has(value as OperationType))) throw new ProviderAdapterError('The run requested an unsupported design operation capability.', 'capability.unsupported');
   const typed = capabilities as OperationType[];
-  const schema = buildResponseSchema(typed);
+  const schema = buildResponseSchema(typed, { mode });
   const toolInstruction = providerName.trim().toLowerCase() === 'claude code'
     ? "Return only the JSON object required by the supplied schema. Use Claude Code's built-in StructuredOutput mechanism required for this schema-constrained response; it is the only permitted tool-like mechanism. Do not use filesystem, network, command-execution, or any other tools."
     : 'Return only the JSON object required by the supplied schema. Do not write files, use tools, or run commands.';
@@ -28,7 +29,7 @@ export function providerPrompt(request: CodingAgentRequest, providerName: string
     buildDesignBrief(request),
     'Only propose operation types listed in operationCapabilities. Do not modify existing nodes outside the provided document fragment. New nodes require new unique IDs.',
     'Use operations to create or edit the design. The application validates all output and may reject it.',
-    operationReference(request),
+    operationReference(request, mode),
     'Input JSON follows:',
     JSON.stringify(request),
   ].join('\n');
