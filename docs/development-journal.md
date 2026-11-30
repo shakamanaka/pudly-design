@@ -269,3 +269,41 @@ Final live UI acceptance on 0141f4a. Evidence is in `.codex-design/live-build-ac
 - **Claude Haiku/low:** first draft at 38.4 s, 47 operations committed in 65.7 s on the first attempt, with no format retries and a provider-reported cost of USD 0.0106.
 
 Neither run showed console errors, HTTP errors or overflow at 1440 px, and the "live view unavailable" note never appeared. One earlier Codex harness pass committed a revision that the render review then rejected for nav overflow at 375 and 768 px. That is a design-quality finding for the next iteration.
+
+## Image bank, flat responsive and demo preparation — 2026-11-30
+
+**Flat responsive (compact-operation-wire 4.1).** Merged the flat `{at, layout?, visible?}` entries. `at` is now the enum `tablet | desktop` in both schema modes. `mobile` is rejected with a diagnostic, because the base layout is already the mobile one. The A/B (4.2) was not repeated.
+
+**Image bank (change `image-bank`, tasks 1.1, 2.1–2.3 and 2.5).**
+- 110 StockSnap CC0 photographs were fetched through the anonymous Openverse API.
+  - Openverse returned 403 every time for one particular query ("running sport outdoor"), not as a rate limit.
+  - The build now caches search responses in `image-bank/.cache/` and stops cleanly with what it has.
+- A human review of the contact sheet excluded 6 photographs for readable text, logos or branded uniforms, leaving 104 across 22 themes.
+  - The generated alt text was mechanical ("Bosque con arquitectura y nubes"). It was rewritten from the photographs, with mood tags, in `tooling/image-bank/curation.json`, which `npm run image-bank:curate` applies.
+  - `npm run image-bank:fetch` re-downloads and verifies by sha256.
+- `LocalImageBank` hashes the files once at startup. `GET /api/image-bank` never exposes download URLs. `GET /image-bank/files/<file>` serves verified files only, with a strict name pattern.
+- Agents see a ranked subset of at most 40 photos. The schema enum limits `image.assetId` to that subset, and the service rejects any id that was not offered.
+- `BankImage.vue` renders photos in the canvas, the live draft, the replay and the geometry review, with a labeled placeholder when a file is missing.
+- Export:
+  - Vue bundles the used files with the catalog alt text and `ATTRIBUTION.md`. The exported project builds.
+  - Native adds a sibling `image-bank.json` with provenance, so `design.codex.json` stays a valid document.
+  - Figma still reports an explicit omission. Task 2.4 stays open.
+- `PUDLY_DATA_DIR` selects a separate library; the demo uses `.codex-design/demo-library`.
+
+**Composition QA fixes found by the live runs.**
+- The contrast finding now names each failing text node with its colors and ratio, so a repair can target it.
+- Bank photographs count as visual content. Before, image-led pages demanded vector illustration and would have rejected photo-only pages.
+- The tablet long-row check used to run only for English "store/shop/blog/landing" prompts. It now runs for every page, in any language. Replaying the Codex document shows it would have caught that run's 768 px overflow before commit.
+
+**Demo prompt NIEBLA ALTA, live from the UI** (`docs/demo/prompt.md`):
+
+| Run | Provider | Result | Time | Notes |
+| --- | --- | --- | --- | --- |
+| Codex #1 | gpt-6-luna low | Rejected for contrast twice | 263 s | Original palette put light text on orange |
+| Codex #2 | gpt-6-luna low | 33 ops; render review overflow at 768 px | 129 s | One photo, stacked hero |
+| Claude #1 | Haiku 5.5 low | **49 ops, 4 well-chosen photos, render passed at 375/768/1440** | 155 s | The generalized tablet check triggered one repair that fixed the row. USD 0.0263 |
+
+- A scoped AI edit on the agenda took 7 ops, 19 s and USD 0.0083. It recreated the date texts, because no typography operation exists yet.
+- An inspector text edit created revision 3 with before/after history.
+
+An independent Sonnet review found no high-severity issue. Its four medium and low export findings were fixed. Lint, types, build, 575 tests and 19 browser tests (1 skipped) passed.
