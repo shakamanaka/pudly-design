@@ -143,9 +143,10 @@ export function nodeStyle(
     minHeight: height.min === undefined ? undefined : `${height.min}px`,
     maxHeight: height.max === undefined ? undefined : `${height.max}px`,
     position: positioning ? 'absolute' : 'relative',
-    left: anchors.centerX ? '50%' : anchors.left !== undefined ? `${resolveMeasure(document, anchors.left)}px` : positioning && layout.position ? `${layout.position.x}px` : undefined,
+    // A right/bottom anchor without the opposite edge pins the node to that edge; the required position then does not apply on that axis.
+    left: anchors.centerX ? '50%' : anchors.left !== undefined ? `${resolveMeasure(document, anchors.left)}px` : positioning && layout.position && anchors.right === undefined ? `${layout.position.x}px` : undefined,
     right: anchors.right === undefined ? undefined : `${resolveMeasure(document, anchors.right)}px`,
-    top: anchors.centerY ? '50%' : anchors.top !== undefined ? `${resolveMeasure(document, anchors.top)}px` : positioning && layout.position ? `${layout.position.y}px` : undefined,
+    top: anchors.centerY ? '50%' : anchors.top !== undefined ? `${resolveMeasure(document, anchors.top)}px` : positioning && layout.position && anchors.bottom === undefined ? `${layout.position.y}px` : undefined,
     bottom: anchors.bottom === undefined ? undefined : `${resolveMeasure(document, anchors.bottom)}px`,
     transform: anchors.centerX || anchors.centerY ? `translate(${anchors.centerX ? '-50%' : '0'}, ${anchors.centerY ? '-50%' : '0'})` : undefined,
     backgroundColor: node.kind === 'vector' ? 'transparent' : fill,

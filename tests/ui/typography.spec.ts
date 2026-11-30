@@ -30,3 +30,24 @@ test('fluid typography renders a container-relative clamp and an explicit size o
   const sized = mount(CanvasNode, { props: { document, nodeId: 'sized', viewportWidth: 375, selectedNodeIds: new Set<string>() } }).get('[data-node-id="sized"]').element as HTMLElement;
   expect(sized.style.fontSize).toBe('30px');
 });
+
+test('a bottom-anchored child of a free frame is pinned to the bottom, not to its required top position', () => {
+  const document = createDocument('Anchors');
+  const band = { ...createNodeBase('band', 'Band'), kind: 'frame' as const, childIds: ['copy', 'free'] };
+  band.layout = { ...band.layout, mode: 'free', height: { kind: 'fixed', value: { kind: 'literal', value: 520, unit: 'px' } } };
+  const copy = { ...createNodeBase('copy', 'Copy'), kind: 'frame' as const, childIds: [] as string[] };
+  copy.layout = { ...copy.layout, position: { x: 0, y: 220 } };
+  copy.constraints = { bottom: { kind: 'literal', value: 40, unit: 'px' }, left: { kind: 'literal', value: 40, unit: 'px' } };
+  const free = { ...createNodeBase('free', 'Free'), kind: 'frame' as const, childIds: [] as string[] };
+  free.layout = { ...free.layout, position: { x: 10, y: 30 } };
+  document.nodes.band = band; document.nodes.copy = copy; document.nodes.free = free;
+  document.pages.page_1!.rootNodeIds.push('band');
+  const wrapper = mount(CanvasNode, { props: { document, nodeId: 'band', viewportWidth: 1440, selectedNodeIds: new Set<string>() } });
+  const pinned = wrapper.get('[data-node-id="copy"]').element as HTMLElement;
+  expect(pinned.style.top).toBe('');
+  expect(pinned.style.bottom).toBe('40px');
+  expect(pinned.style.left).toBe('40px');
+  const placed = wrapper.get('[data-node-id="free"]').element as HTMLElement;
+  expect(placed.style.top).toBe('30px');
+  expect(placed.style.left).toBe('10px');
+});
