@@ -4,4 +4,4 @@
 - [x] 1.3 Connections UI: an optional folder field for Claude subscription, and the folder and verified account on the card.
 
 ## 2. Acceptance
-- [ ] 2.1 Live test: two subscription connections (default and `~/.claude-cuenta2`) verified from the UI and showing different e-mails.
+- [x] 2.1 Live test: two subscription connections (default and `~/.claude-cuenta2`) verified from the UI and showing different e-mails.
