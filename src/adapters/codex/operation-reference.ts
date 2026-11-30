@@ -31,13 +31,14 @@ export function operationReference(request: CodingAgentRequest, mode: SchemaMode
     ...exampleLayout, width: { ...fillWidth, max: 1120 }, gap: 16,
     padding: { top: 32, right: 24, bottom: 32, left: 24 },
   };
+  const tabletRule = { at: 'tablet', layout: { mode: 'horizontal', position: null, width: null, height: null, align: null, justify: null, gap: 32, padding: null }, visible: null };
   const vectorLayout = { ...exampleLayout, width: { kind: 'fixed', value: 100 }, height: { kind: 'fixed', value: 100 } };
   const examples: Array<Record<string, unknown> & { type: OperationType }> = [
-    { type: 'node.create', id: 'NEW_UNIQUE_FRAME_ID', name: page ? 'Page flow' : 'Card', kind: 'frame', pageId, parentId: null, index: request.documentFragment.page?.rootNodeIds.length ?? 0, layout: page ? { ...exampleLayout, width: fillWidth, align: 'center' } : exampleLayout, style: exampleStyle, visible: true, constraints: noConstraints, responsive: [] },
+    { type: 'node.create', id: 'NEW_UNIQUE_FRAME_ID', name: page ? 'Page flow' : 'Card', kind: 'frame', pageId, parentId: null, index: request.documentFragment.page?.rootNodeIds.length ?? 0, layout: page ? { ...exampleLayout, width: fillWidth, align: 'center' } : exampleLayout, style: exampleStyle, visible: true, constraints: noConstraints, responsive: page ? [] : [tabletRule] },
     ...(page ? [{
       type: 'node.create' as const, id: contentParent, name: 'Reading lane', kind: 'frame',
       pageId, parentId: 'NEW_UNIQUE_FRAME_ID', index: 0, layout: contentLayout,
-      style: null, visible: true, constraints: noConstraints, responsive: [],
+      style: null, visible: true, constraints: noConstraints, responsive: [tabletRule],
     }] : []),
     { type: 'node.create', id: 'NEW_UNIQUE_TEXT_ID', name: 'Title', kind: 'text', pageId, parentId: contentParent, index: 0, layout: null, style: null, visible: true, constraints: noConstraints, responsive: [], text: 'Welcome', textStyle: { typographyTokenId: page ? 'typography.title' : 'typography.body', fontSize: null, weight: null, lineHeight: null, align: null } },
     { type: 'node.create', id: 'NEW_UNIQUE_VECTOR_ID', name: 'Accent star', kind: 'vector', pageId, parentId: contentParent, index: 1, layout: vectorLayout, style: { fill: { kind: 'token', tokenId: 'color.primary' }, textColor: null, radius: null, opacity: null, shadowTokenId: null }, visible: true, constraints: noConstraints, responsive: [], pathData: 'M 50 4 L 61 38 L 96 38 L 68 58 L 79 92 L 50 72 L 21 92 L 32 58 L 4 38 L 39 38 Z', viewBox: { x: 0, y: 0, width: 100, height: 100 } },
@@ -61,6 +62,7 @@ export function operationReference(request: CodingAgentRequest, mode: SchemaMode
     `Deterministic create defaults: an unset layout uses the domain DEFAULT_LAYOUT; an unset style uses {}; an unset textStyle uses {}. Compilation sets childIds=[]. Unset optional members mean the optional semantic property is omitted; they never repair an invalid value or insert content.`,
     `Layouts are closed objects with mode, width, height, align, justify, gap and padding, plus ${maybe} position. Width/height use fixed with value, or hug/fill with ${maybe} min/max. position belongs inside layout and is valid only for free placement. A measure is a bare number meaning pixels (preferred, e.g. "gap":24) or {kind:"token",tokenId:string}; {kind:"literal",value:number,unit:"px"} is also accepted. padding is one measure applied to all four sides, or {top,right,bottom,left}.`,
     `Style is a closed object with ${maybe} fill/textColor/radius/opacity/shadowTokenId. Colors are token references or literal #RRGGBB. TextStyle keys are ${maybe} typographyTokenId/fontSize/weight/lineHeight/align. set operations retain existing operation payload shapes as objects; dictionary values use entry arrays.`,
+    `responsive entries are flat objects {at, layout, visible}: at is "tablet", "desktop" or a breakpoint token ID from context; layout holds only the members that change (same shape as layout, every member ${maybe}); visible is ${maybe}. A rule applies at that breakpoint's min-width and above. Use at most one entry per breakpoint, in ascending order. Never write id, priority, breakpointTokenId or overrides; they are derived.`,
     'Placement requires pageId and zero-based index. No parentId (or null in the strict schema) inserts at the page root; a parent ID inserts under that frame/group. The atomic domain validator checks that the page, parent and index are compatible. Selected scope allows editing selected descendants and inserting inside selected containers, not unrelated roots.',
   ].join('\n');
 }

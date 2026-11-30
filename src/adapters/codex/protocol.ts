@@ -55,7 +55,8 @@ function buildOperationSchemas(mode: SchemaMode): Record<OperationType, Schema> 
   const constraints: Schema = obj({ left: opt(measure), right: opt(measure), top: opt(measure), bottom: opt(measure), centerX: opt(bool), centerY: opt(bool) });
   const partialPadding: Schema = { anyOf: [...measureForms, obj({ top: opt(measure), right: opt(measure), bottom: opt(measure), left: opt(measure) })] };
   const partialLayout: Schema = obj({ mode: opt(enumeration("horizontal", "vertical", "free")), position: opt(position), width: opt(sizing), height: opt(sizing), align: opt(enumeration("start", "center", "end", "stretch")), justify: opt(enumeration("start", "center", "end", "space-between")), gap: opt(measure), padding: opt(partialPadding) });
-  const responsive: Schema = arr(obj({ id: nonEmpty, breakpointTokenId: nonEmpty, priority: num, overrides: obj({ layout: opt(partialLayout), visible: opt(bool) }) }));
+  // Flat form: the breakpoint name plus the overridden members directly. The verbose canonical form is still parsed but not advertised.
+  const responsive: Schema = arr(obj({ at: nonEmpty, layout: opt(partialLayout), visible: opt(bool) }));
   const propertyValue: Schema = { anyOf: [str, num, bool, tokenReference] };
   const propertyEntries: Schema = arr(obj({ key: nonEmpty, value: propertyValue }));
   const overrideEntries: Schema = arr(obj({ key: nonEmpty, value: obj({ text: opt(str), visible: opt(bool), style: opt(style), textStyle: opt(textStyle) }) }));
@@ -353,12 +354,28 @@ function wireLayout(value: unknown, partial = false): unknown {
 function wireStyle(value: unknown): unknown { return mapKeys(withNulls(value, STYLE_KEYS), ["radius"], wireMeasure); }
 function wireTextStyle(value: unknown): unknown { return mapKeys(withNulls(value, TEXT_STYLE_KEYS), ["fontSize"], wireMeasure); }
 function wireConstraints(value: unknown): unknown { return mapKeys(withNulls(value === undefined ? {} : value, CONSTRAINT_KEYS), ["left", "right", "top", "bottom"], wireMeasure); }
-function wireResponsive(value: unknown): unknown {
+const BREAKPOINT_ALIASES: Record<string, string> = { mobile: "breakpoint.mobile", tablet: "breakpoint.tablet", desktop: "breakpoint.desktop" };
+/** Flat `{at, layout?, visible?}` entries become canonical rules (id `<nodeId>-<at>`, priority from array order); verbose entries pass through. */
+function wireResponsive(value: unknown, nodeId: unknown): unknown {
   if (value === undefined) return [];
   if (!Array.isArray(value)) return value;
-  return value.map((entry) => {
-    if (!record(entry) || !record(entry.overrides)) return entry;
-    return { ...entry, overrides: mapKeys(withNulls(entry.overrides, ["layout", "visible"]), ["layout"], (layout) => wireLayout(layout, true)) };
+  const seen = new Set<string>();
+  return value.map((entry, index) => {
+    if (!record(entry)) return entry;
+    let rule: Record<string, unknown> = entry;
+    if (Object.hasOwn(entry, "at")) {
+      const keys = Object.keys(entry).filter((key) => !["at", "layout", "visible"].includes(key));
+      if (keys.length) fail("protocol.shape", `responsive[${index}] has unsupported field ${keys[0]}; use at, layout and visible.`);
+      const at = strField(entry.at, `responsive[${index}].at`, true);
+      const breakpointTokenId = BREAKPOINT_ALIASES[at] ?? at;
+      if (seen.has(breakpointTokenId)) fail("protocol.shape", `responsive[${index}].at repeats breakpoint ${breakpointTokenId}.`);
+      seen.add(breakpointTokenId);
+      const overrides: Record<string, unknown> = {};
+      for (const key of ["layout", "visible"]) if (Object.hasOwn(entry, key)) overrides[key] = entry[key];
+      rule = { id: `${String(nodeId)}-${at}`, breakpointTokenId, priority: index, overrides };
+    }
+    if (!record(rule.overrides)) return rule;
+    return { ...rule, overrides: mapKeys(withNulls(rule.overrides, ["layout", "visible"]), ["layout"], (layout) => wireLayout(layout, true)) };
   });
 }
 function wireNodeOverrides(value: unknown): unknown {
@@ -370,7 +387,7 @@ function wireCreate(raw: Record<string, unknown>): Record<string, unknown> {
   const out = withNulls(raw, ["parentId", "layout", "style"]) as Record<string, unknown>;
   if (!Object.hasOwn(out, "visible")) out.visible = true;
   out.constraints = wireConstraints(out.constraints);
-  out.responsive = wireResponsive(out.responsive);
+  out.responsive = wireResponsive(out.responsive, out.id);
   out.layout = wireLayout(out.layout);
   out.style = wireStyle(out.style);
   if (out.kind === "text") out.textStyle = wireTextStyle(Object.hasOwn(out, "textStyle") ? out.textStyle : null);
